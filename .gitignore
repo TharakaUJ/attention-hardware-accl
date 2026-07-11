@@ -35,4 +35,13 @@ vivado/**/*.xpr
 
 scripts/python/*
 python_scripts/*
-!python_scripts/yolo_details/*
+!python_scripts/yolo_details
+!python_scripts/training_scripts
+!python_scripts/data
+
+**/__pycache__/
+**/*.pyc
+**/*.pyd
+**/cache/
+**/checkpoints/
+**/logs/

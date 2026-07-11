@@ -1,0 +1,5 @@
+torch>=2.1
+tqdm
+tensorboard
+numpy
+git+https://github.com/apple/ml-mobileclip.git

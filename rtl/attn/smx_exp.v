@@ -23,16 +23,21 @@ module smx_exp #(
 
     reg [26:0] word;      // stage 1: {T, slope}
     reg [6:0]  rem1;
-    reg [17:0] prod;      // stage 2: slope * r + rounding constant
+    reg [10:0] prod;      // stage 2: (slope * r + rounding constant) >> 7
     reg [15:0] t2;
     reg        v1, v2;
+
+    // bits [6:0] of the product are shifted out
+    /* verilator lint_off UNUSED */
+    wire [17:0] mac = word[10:0] * rem1 + 18'd64;
+    /* verilator lint_on UNUSED */
 
     always @(posedge clk) begin
         word  <= rom[in_d[15:7]];
         rem1  <= in_d[6:0];
-        prod  <= word[10:0] * rem1 + 18'd64;
+        prod  <= mac[17:7];
         t2    <= word[26:11];
-        out_e <= t2 - prod[17:7];
+        out_e <= t2 - {5'd0, prod};
     end
 
     always @(posedge clk) begin

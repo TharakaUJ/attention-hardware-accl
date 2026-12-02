@@ -35,14 +35,23 @@ module mm_dot16 (
             always @(posedge clk) prod[g] <= ai * bi;
         end
         for (g = 0; g < 4; g = g + 1) begin : add4
-            always @(posedge clk)
-                part[g] <= prod[4*g] + prod[4*g+1] + prod[4*g+2] + prod[4*g+3];
+            wire signed [33:0] x0 = {{2{prod[4*g  ][31]}}, prod[4*g  ]};
+            wire signed [33:0] x1 = {{2{prod[4*g+1][31]}}, prod[4*g+1]};
+            wire signed [33:0] x2 = {{2{prod[4*g+2][31]}}, prod[4*g+2]};
+            wire signed [33:0] x3 = {{2{prod[4*g+3][31]}}, prod[4*g+3]};
+            always @(posedge clk) part[g] <= x0 + x1 + x2 + x3;
         end
     endgenerate
 
+    wire signed [35:0] y0 = {{2{part[0][33]}}, part[0]};
+    wire signed [35:0] y1 = {{2{part[1][33]}}, part[1]};
+    wire signed [35:0] y2 = {{2{part[2][33]}}, part[2]};
+    wire signed [35:0] y3 = {{2{part[3][33]}}, part[3]};
+    wire signed [39:0] sum_x = {{4{sum[35]}}, sum};
+
     always @(posedge clk) begin
-        sum <= part[0] + part[1] + part[2] + part[3];
-        if (v3) out_acc <= f3 ? sum : out_acc + sum;
+        sum <= y0 + y1 + y2 + y3;
+        if (v3) out_acc <= f3 ? sum_x : out_acc + sum_x;
         f1 <= first; f2 <= f1; f3 <= f2;
         l1 <= last;  l2 <= l1; l3 <= l2;
     end

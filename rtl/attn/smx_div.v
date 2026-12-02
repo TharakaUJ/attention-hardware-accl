@@ -19,11 +19,15 @@ module smx_div (
     reg  [4:0]  n;
     reg  [15:0] num_r;
     reg  [19:0] den_r;
-    reg  [20:0] rem;
+    reg  [19:0] rem;
 
     // first step compares the number itself, later steps compare the shifted remainder
-    wire [20:0] t = (n == 5'd0) ? {5'd0, num_r} : {rem[19:0], 1'b0};
+    wire [20:0] t  = (n == 5'd0) ? {5'd0, num_r} : {rem, 1'b0};
     wire        ge = (t >= {1'b0, den_r});
+    // the new remainder is < den <= 2^19, so bit 20 of the 21-bit difference is always 0
+    /* verilator lint_off UNUSED */
+    wire [20:0] nxt = ge ? t - {1'b0, den_r} : t;
+    /* verilator lint_on UNUSED */
 
     always @(posedge clk) begin
         if (!resetn) begin
@@ -33,7 +37,7 @@ module smx_div (
             if (start && !run) begin
                 run <= 1'b1; n <= 5'd0; num_r <= num; den_r <= den;
             end else if (run) begin
-                rem <= ge ? t - {1'b0, den_r} : t;
+                rem <= nxt[19:0];
                 quo <= {quo[14:0], ge};
                 n   <= n + 5'd1;
                 if (n == 5'd15) begin run <= 1'b0; done <= 1'b1; end

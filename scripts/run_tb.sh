@@ -14,7 +14,7 @@ name=$1; top=$2; shift 2
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 cd "$root" || exit 2
-mkdir -p build
+mkdir -p build/out
 
 IVERILOG=${IVERILOG:-iverilog}
 VVP=${VVP:-vvp}

@@ -36,3 +36,14 @@ vivado/**/*.xpr
 scripts/python/*
 python_scripts/*
 !python_scripts/yolo_details/*
+!python_scripts/tiny_vit/
+python_scripts/tiny_vit/data/
+python_scripts/tiny_vit/checkpoints/
+python_scripts/tiny_vit/hw_data/
+__pycache__/
+
+# Personal / session notes
+notes/
+# Claude Code files (notes for Claude live in notes/)
+CLAUDE.md
+.claude/

@@ -1,0 +1,56 @@
+{
+  "format": "Q4.12 int16",
+  "layout": "W[out][in] row-major; X[token][feature]",
+  "weight_max_abs": {
+    "q": 0.342041015625,
+    "k": 0.31005859375,
+    "v": 0.354736328125
+  },
+  "cases": [
+    {
+      "mnist_test_index": 0,
+      "label": 7,
+      "pred": 7,
+      "max_err_vs_float64_lsb": 1,
+      "mean_err_vs_float64_lsb": 0.1328,
+      "max_err_vs_unquantized_torch_lsb": 1.689,
+      "saturated_values": 0
+    },
+    {
+      "mnist_test_index": 1,
+      "label": 2,
+      "pred": 2,
+      "max_err_vs_float64_lsb": 1,
+      "mean_err_vs_float64_lsb": 0.1279,
+      "max_err_vs_unquantized_torch_lsb": 2.06,
+      "saturated_values": 0
+    },
+    {
+      "mnist_test_index": 2,
+      "label": 1,
+      "pred": 1,
+      "max_err_vs_float64_lsb": 1,
+      "mean_err_vs_float64_lsb": 0.1201,
+      "max_err_vs_unquantized_torch_lsb": 1.439,
+      "saturated_values": 0
+    },
+    {
+      "mnist_test_index": 3,
+      "label": 0,
+      "pred": 0,
+      "max_err_vs_float64_lsb": 1,
+      "mean_err_vs_float64_lsb": 0.1318,
+      "max_err_vs_unquantized_torch_lsb": 1.717,
+      "saturated_values": 0
+    },
+    {
+      "mnist_test_index": 4,
+      "label": 4,
+      "pred": 4,
+      "max_err_vs_float64_lsb": 1,
+      "mean_err_vs_float64_lsb": 0.127,
+      "max_err_vs_unquantized_torch_lsb": 2.237,
+      "saturated_values": 0
+    }
+  ]
+}

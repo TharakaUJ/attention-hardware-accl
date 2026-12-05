@@ -9,7 +9,7 @@ module results_buffer #(
     input logic rst_n,
     input logic en,
     input logic [DATA_WIDTH-1:0] data_in [0:BUFFER_HEIGHT*BUFFER_WIDTH-1],
-    input logic [DATA_WIDTH-1:0] data_out [0:BUFFER_HEIGHT*BUFFER_WIDTH-1]
+    output logic [DATA_WIDTH-1:0] data_out [0:BUFFER_HEIGHT*BUFFER_WIDTH-1]
 
 );
 

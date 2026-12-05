@@ -1,0 +1,92 @@
+
+`timescale 1ns/1ps
+
+module tile_buffer #(
+    parameter int DATA_WIDTH = 8,
+    parameter int BUFFER_HEIGHT = 16,
+    parameter int BUFFER_LENGTH = 16
+)(
+    input logic clk,
+    input logic rst_n,
+
+    input logic en,
+
+    input logic read_start,
+
+    input logic write_en [0:BUFFER_HEIGHT*BUFFER_LENGTH-1],
+    input logic [DATA_WIDTH-1:0] data_in [0:BUFFER_HEIGHT*BUFFER_LENGTH-1],
+
+    output logic [DATA_WIDTH-1:0] data_out [0:BUFFER_HEIGHT-1],
+
+    output logic read_done
+);
+
+    localparam int TOTAL_CYCLES = BUFFER_LENGTH + BUFFER_HEIGHT - 1;
+
+    localparam int PTR_WIDTH = (TOTAL_CYCLES <= 1) ? 1 : $clog2(TOTAL_CYCLES);
+
+    logic [DATA_WIDTH-1:0] buffer [0:BUFFER_HEIGHT*BUFFER_LENGTH-1];
+
+    logic [PTR_WIDTH-1:0] len_ptr;
+    logic reading;
+
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            for (int i = 0; i < BUFFER_HEIGHT*BUFFER_LENGTH; i++) begin
+                buffer[i] <= '0;
+            end
+        end else begin
+            for (int i = 0; i < BUFFER_HEIGHT*BUFFER_LENGTH; i++) begin
+                if (write_en[i]) begin
+                    buffer[i] <= data_in[i];
+                end
+            end
+        end
+    end
+
+    always_ff @(posedge clk) begin
+        if (!rst_n) begin
+            len_ptr  <= '0;
+            reading  <= 1'b0;
+            read_done <= 1'b0;
+
+            for (int i = 0; i < BUFFER_HEIGHT; i++) begin
+                data_out[i] <= '0;
+            end
+
+        end else begin
+
+            read_done <= 1'b0;
+
+            if (read_start) begin
+                len_ptr <= '0;
+                reading <= 1'b1;
+
+                for (int i = 0; i < BUFFER_HEIGHT; i++) begin
+                    data_out[i] <= '0;
+                end
+
+            end else if (en && reading) begin
+
+                for (int i = 0; i < BUFFER_HEIGHT; i++) begin
+
+                    if ((len_ptr >= i) && (len_ptr < i + BUFFER_LENGTH)) begin
+                        data_out[i] <= buffer[i * BUFFER_LENGTH + (len_ptr - i)];
+                    end else begin
+                        data_out[i] <= '0;
+                    end
+
+                end
+
+                if (len_ptr == TOTAL_CYCLES - 1) begin
+                    reading  <= 1'b0;
+                    read_done <= 1'b1;
+                end else begin
+                    len_ptr <= len_ptr + 1'b1;
+                end
+
+            end
+        end
+    end
+
+endmodule

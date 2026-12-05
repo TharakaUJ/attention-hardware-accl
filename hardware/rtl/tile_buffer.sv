@@ -1,4 +1,5 @@
-`timescale 1ps/1ps
+
+`timescale 1ns/1ps
 
 module tile_buffer #(
     parameter int DATA_WIDTH = 8,
@@ -7,19 +8,29 @@ module tile_buffer #(
 )(
     input logic clk,
     input logic rst_n,
+
     input logic en,
-    input logic write_en [0: BUFFER_HEIGHT*BUFFER_LENGTH-1],
+
+    input logic read_start,
+
+    input logic write_en [0:BUFFER_HEIGHT*BUFFER_LENGTH-1],
     input logic [DATA_WIDTH-1:0] data_in [0:BUFFER_HEIGHT*BUFFER_LENGTH-1],
-    output logic [DATA_WIDTH-1:0] data_out [0:BUFFER_HEIGHT-1]
-    
+
+    output logic [DATA_WIDTH-1:0] data_out [0:BUFFER_HEIGHT-1],
+
+    output logic read_done
 );
 
-    reg [DATA_WIDTH-1:0] buffer [0:BUFFER_HEIGHT*BUFFER_LENGTH-1];
-    logic [$clog2(BUFFER_LENGTH+BUFFER_HEIGHT-1):0] len_ptr;
+    localparam int TOTAL_CYCLES = BUFFER_LENGTH + BUFFER_HEIGHT - 1;
 
-    assign len_ptr = 0;
+    localparam int PTR_WIDTH = (TOTAL_CYCLES <= 1) ? 1 : $clog2(TOTAL_CYCLES);
 
-    always_ff @(posedge clk) begin :
+    logic [DATA_WIDTH-1:0] buffer [0:BUFFER_HEIGHT*BUFFER_LENGTH-1];
+
+    logic [PTR_WIDTH-1:0] len_ptr;
+    logic reading;
+
+    always_ff @(posedge clk) begin
         if (!rst_n) begin
             for (int i = 0; i < BUFFER_HEIGHT*BUFFER_LENGTH; i++) begin
                 buffer[i] <= '0;
@@ -32,26 +43,49 @@ module tile_buffer #(
             end
         end
     end
-    
 
-    always_ff @(posedge clk) begin :
+    always_ff @(posedge clk) begin
         if (!rst_n) begin
+            len_ptr  <= '0;
+            reading  <= 1'b0;
+            read_done <= 1'b0;
+
             for (int i = 0; i < BUFFER_HEIGHT; i++) begin
                 data_out[i] <= '0;
             end
-            len_ptr <= 0;
-        end else if (en) begin
 
-            for (int i = 0; i < BUFFER_HEIGHT; i++) begin
-                if (len_ptr < i) begin
+        end else begin
+
+            read_done <= 1'b0;
+
+            if (read_start) begin
+                len_ptr <= '0;
+                reading <= 1'b1;
+
+                for (int i = 0; i < BUFFER_HEIGHT; i++) begin
                     data_out[i] <= '0;
-                end else if(len_ptr > i+BUFFER_LENGTH) begin
-                    data_out[i] <= '0;
-                end else begin
-                    data_out[i] <= buffer[(len_ptr-i)*BUFFER_HEIGHT+i];
                 end
+
+            end else if (en && reading) begin
+
+                for (int i = 0; i < BUFFER_HEIGHT; i++) begin
+
+                    if ((len_ptr >= i) && (len_ptr < i + BUFFER_LENGTH)) begin
+                        data_out[i] <= buffer[i * BUFFER_LENGTH + (len_ptr - i)];
+                    end else begin
+                        data_out[i] <= '0;
+                    end
+
+                end
+
+                if (len_ptr == TOTAL_CYCLES - 1) begin
+                    reading  <= 1'b0;
+                    read_done <= 1'b1;
+                end else begin
+                    len_ptr <= len_ptr + 1'b1;
+                end
+
             end
-            len_ptr <= len_ptr + 1;
         end
     end
 

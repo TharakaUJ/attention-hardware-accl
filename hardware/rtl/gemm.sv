@@ -56,7 +56,7 @@ module gemm #(
     tile_buffer #(
         .DATA_WIDTH(DATA_WIDTH),
         .BUFFER_HEIGHT(ARRAY_HEIGHT),
-        .BUFFER_WIDTH(ARRAY_WIDTH)
+        .BUFFER_LENGTH(ARRAY_WIDTH)
     ) tile_buffer_inst_act (
         .clk(clk),
         .rst_n(rst_n),
@@ -71,7 +71,7 @@ module gemm #(
     tile_buffer #(
         .DATA_WIDTH(DATA_WIDTH),
         .BUFFER_HEIGHT(ARRAY_HEIGHT),
-        .BUFFER_WIDTH(ARRAY_WIDTH)
+        .BUFFER_LENGTH(ARRAY_WIDTH)
     ) tile_buffer_inst_weight (
         .clk(clk),
         .rst_n(rst_n),

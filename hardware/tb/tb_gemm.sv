@@ -5,20 +5,19 @@
 //   * act_in, weight_in, result_out are row-major
 //   * result = act * weight, signed
 //   * a one-cycle write_en pulse loads a tile buffer
-//   * results are stable DRAIN cycles after busy falls
+//   * results are valid as soon as busy falls
 module tb_gemm;
     localparam int DW      = 8;
     localparam int N       = 4;
-    localparam int DRAIN   = 4 * N;
     localparam int TIMEOUT = 20 * N * N;
 
     logic clk = 0;
     logic rst_n, en, start, busy;
     logic write_en_act    [0:N*N-1];
     logic write_en_weight [0:N*N-1];
-    logic [DW-1:0] act_in    [0:N*N-1];   // match DUT port signedness
-    logic [DW-1:0] weight_in [0:N*N-1];
-    logic [31:0]   result_out [0:N*N-1];
+    logic signed [DW-1:0] act_in    [0:N*N-1];
+    logic signed [DW-1:0] weight_in [0:N*N-1];
+    logic signed [31:0]   result_out [0:N*N-1];
 
     int A [0:N*N-1];
     int B [0:N*N-1];
@@ -52,7 +51,7 @@ module tb_gemm;
         end
     endtask
 
-    task automatic run_case(string name, bit stall = 0);
+    task automatic run_case(string name, int stall_at = -1);
         int cycles, expected, bad;
         cycles = 0; bad = 0;
         load();
@@ -65,8 +64,8 @@ module tb_gemm;
             errors++;
         end
 
-        if (stall) begin
-            repeat (2) @(negedge clk);
+        if (stall_at >= 0) begin
+            repeat (stall_at) @(negedge clk);
             en = 0;
             repeat (5) @(negedge clk);
             en = 1;
@@ -77,7 +76,6 @@ module tb_gemm;
             cycles++;
         end
         if (cycles >= TIMEOUT) $fatal(1, "[%s] timeout waiting for busy low", name);
-        repeat (DRAIN) @(negedge clk);
 
         for (int r = 0; r < N; r++) begin
             for (int c = 0; c < N; c++) begin
@@ -141,9 +139,11 @@ module tb_gemm;
             run_case($sformatf("back_to_back_%0d", t));
         end
 
-        reset_dut();
-        randomize_ab();
-        run_case("en_stall", 1);
+        // freeze the design at every point of a run
+        for (int s = 0; s <= 3*N; s++) begin
+            randomize_ab();
+            run_case($sformatf("en_stall_%0d", s), s);
+        end
 
         if (errors == 0) $display("ALL TESTS PASSED");
         else             $display("FAILED with %0d errors", errors);

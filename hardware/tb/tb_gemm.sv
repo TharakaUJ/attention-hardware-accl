@@ -1,8 +1,8 @@
 `timescale 1ps/1ps
 
 // Self-checking testbench for gemm (square N x N only).
-// ASSUMPTIONS (adjust to match your submodules):
-//   * act_in, weight_in, result_out are row-major
+//   * act_in and result_out are row-major; weight_in is pre-transposed
+//     (column-major: weight_in[j*N+k] = B[k][j]), as the compiler would emit it
 //   * result = act * weight, signed
 //   * a one-cycle write_en pulse loads a tile buffer
 //   * results are valid as soon as busy falls
@@ -42,7 +42,7 @@ module tb_gemm;
         @(negedge clk);
         for (int i = 0; i < N*N; i++) begin
             act_in[i]    = A[i][DW-1:0];
-            weight_in[i] = B[i][DW-1:0];
+            weight_in[(i % N) * N + i / N] = B[i][DW-1:0];
             write_en_act[i] = 1; write_en_weight[i] = 1;
         end
         @(negedge clk);

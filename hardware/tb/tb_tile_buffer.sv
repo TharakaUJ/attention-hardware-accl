@@ -1,26 +1,37 @@
-
 `timescale 1ns/1ps
 
 module tb_tile_buffer;
 
-    localparam int DATA_WIDTH = 8;
-    localparam int HEIGHT = 4;
-    localparam int LENGTH = 4;
-    localparam int TOTAL_CYCLES = HEIGHT + LENGTH - 1;
+    localparam int DATA_WIDTH     = 8;
+    localparam int BUS_WIDTH      = 32;
+    localparam int HEIGHT         = 4;
+    localparam int LENGTH         = 4;
+    localparam int TOTAL_CYCLES   = HEIGHT + LENGTH - 1;
+
+    localparam int ELEMS_PER_WORD = BUS_WIDTH / DATA_WIDTH;
+    localparam int NUM_WORDS      = (HEIGHT * LENGTH * DATA_WIDTH) / BUS_WIDTH;
+
+    // The DUT only supports tiles that fill whole bus words
+    initial begin
+        if ((HEIGHT * LENGTH * DATA_WIDTH) % BUS_WIDTH != 0)
+            $fatal(1, "HEIGHT*LENGTH*DATA_WIDTH must be a multiple of BUS_WIDTH");
+    end
 
     logic clk;
     logic rst_n;
     logic en;
     logic read_start;
 
+    // Port keeps HEIGHT*LENGTH entries; only the first NUM_WORDS are used (one per bus word)
     logic write_en [0:HEIGHT*LENGTH-1];
-    logic signed [DATA_WIDTH-1:0] data_in [0:HEIGHT*LENGTH-1];
+    logic signed [BUS_WIDTH-1:0] data_in [0:NUM_WORDS-1];
 
     logic signed [DATA_WIDTH-1:0] data_out [0:HEIGHT-1];
     logic read_done;
 
     tile_buffer #(
         .DATA_WIDTH(DATA_WIDTH),
+        .BUS_WIDTH(BUS_WIDTH),
         .BUFFER_HEIGHT(HEIGHT),
         .BUFFER_LENGTH(LENGTH)
     ) dut (
@@ -44,6 +55,9 @@ module tb_tile_buffer;
     //  5  6  7  8
     //  9 10 11 12
     // 13 14 15 16
+    //
+    // Packed 4 elements per 32-bit word:
+    //   word w, byte j (LSB first) = element w*4 + j
     // --------------------------------------------
 
     function automatic logic [DATA_WIDTH-1:0] expected_value(
@@ -87,10 +101,11 @@ module tb_tile_buffer;
         en = 0;
         read_start = 0;
 
-        for (int i = 0; i < HEIGHT*LENGTH; i++) begin
+        for (int i = 0; i < HEIGHT*LENGTH; i++)
             write_en[i] = 0;
-            data_in[i] = 0;
-        end
+
+        for (int w = 0; w < NUM_WORDS; w++)
+            data_in[w] = '0;
 
         // ----------------------------------------
         // 1. Reset
@@ -117,19 +132,19 @@ module tb_tile_buffer;
         $display("Reset passed.");
 
         // ----------------------------------------
-        // 2. Load tile
+        // 2. Load tile (bus-packed)
         // ----------------------------------------
 
-        $display("\n[TEST 2] Loading tile");
+        $display("\n[TEST 2] Loading tile (%0d words of %0d bits)", NUM_WORDS, BUS_WIDTH);
 
         @(negedge clk);
 
-        for (int i = 0; i < HEIGHT; i++) begin
-            for (int j = 0; j < LENGTH; j++) begin
-
-                write_en[i*LENGTH+j] = 1;
-                data_in[i*LENGTH+j] = expected_value(i,j);
-
+        for (int w = 0; w < NUM_WORDS; w++) begin
+            write_en[w] = 1;
+            for (int j = 0; j < ELEMS_PER_WORD; j++) begin
+                int k;
+                k = w * ELEMS_PER_WORD + j;
+                data_in[w][j*DATA_WIDTH +: DATA_WIDTH] = expected_value(k / LENGTH, k % LENGTH);
             end
         end
 

@@ -2,22 +2,29 @@
 
 module gemm #(
     parameter int DATA_WIDTH = 8,
+    parameter int BUS_WIDTH = 32,
     parameter int ARRAY_HEIGHT = 4,
     parameter int ARRAY_WIDTH = 4,
     parameter int BUFFER_HEIGHT = ARRAY_HEIGHT,
-    parameter int BUFFER_LENGTH = ARRAY_WIDTH
+    parameter int BUFFER_LENGTH = ARRAY_WIDTH,
+    localparam int NUM_WORDS = (BUFFER_HEIGHT * BUFFER_LENGTH * DATA_WIDTH) / BUS_WIDTH
 ) (
     input logic clk,
     input logic rst_n,
     input logic en,
     input logic start,
-    input logic write_en_act [0:ARRAY_HEIGHT*ARRAY_WIDTH-1],
-    input logic write_en_weight [0:ARRAY_HEIGHT*ARRAY_WIDTH-1],
-    input logic signed [DATA_WIDTH-1:0] act_in [0:ARRAY_HEIGHT*ARRAY_WIDTH-1],
-    input logic signed [DATA_WIDTH-1:0] weight_in [0:ARRAY_HEIGHT*ARRAY_WIDTH-1],
+    input logic write_en_act [0:BUFFER_HEIGHT*BUFFER_LENGTH-1],
+    input logic write_en_weight [0:BUFFER_HEIGHT*BUFFER_LENGTH-1],
+    input logic signed [BUS_WIDTH-1:0] act_in [0:NUM_WORDS-1],
+    input logic signed [BUS_WIDTH-1:0] weight_in [0:NUM_WORDS-1],
     output logic signed [31:0] result_out [0:ARRAY_HEIGHT*ARRAY_WIDTH-1],
     output logic busy
 );
+
+    initial begin
+        if ((BUFFER_HEIGHT * BUFFER_LENGTH * DATA_WIDTH) % BUS_WIDTH != 0)
+            $fatal(1, "BUFFER_HEIGHT*BUFFER_LENGTH*DATA_WIDTH must be a multiple of BUS_WIDTH");
+    end
 
     logic signed [DATA_WIDTH-1:0] act_wire [0:ARRAY_HEIGHT-1];
     logic signed [DATA_WIDTH-1:0] weight_wire [0:ARRAY_WIDTH-1];
@@ -59,6 +66,7 @@ module gemm #(
 
     tile_buffer #(
         .DATA_WIDTH(DATA_WIDTH),
+        .BUS_WIDTH(BUS_WIDTH),
         .BUFFER_HEIGHT(BUFFER_HEIGHT),
         .BUFFER_LENGTH(BUFFER_LENGTH)
     ) tile_buffer_inst_act (
@@ -74,6 +82,7 @@ module gemm #(
 
     tile_buffer #(
         .DATA_WIDTH(DATA_WIDTH),
+        .BUS_WIDTH(BUS_WIDTH),
         .BUFFER_HEIGHT(BUFFER_HEIGHT),
         .BUFFER_LENGTH(BUFFER_LENGTH)
     ) tile_buffer_inst_weight (

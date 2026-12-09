@@ -3,6 +3,7 @@
 
 module tile_buffer #(
     parameter int DATA_WIDTH = 8,
+    parameter int BUS_WIDTH = 32,
     parameter int BUFFER_HEIGHT = 16,
     parameter int BUFFER_LENGTH = 16
 )(
@@ -14,7 +15,7 @@ module tile_buffer #(
     input logic read_start,
 
     input logic write_en [0:BUFFER_HEIGHT*BUFFER_LENGTH-1],
-    input logic signed [DATA_WIDTH-1:0] data_in [0:BUFFER_HEIGHT*BUFFER_LENGTH-1],
+    input logic signed [BUS_WIDTH-1:0] data_in [0:(BUFFER_HEIGHT*BUFFER_LENGTH*DATA_WIDTH/BUS_WIDTH)-1],
 
     output logic signed [DATA_WIDTH-1:0] data_out [0:BUFFER_HEIGHT-1],
 
@@ -36,9 +37,11 @@ module tile_buffer #(
                 buffer[i] <= '0;
             end
         end else begin
-            for (int i = 0; i < BUFFER_HEIGHT*BUFFER_LENGTH; i++) begin
+            for (int i = 0; i < BUFFER_HEIGHT*BUFFER_LENGTH*DATA_WIDTH/BUS_WIDTH; i++) begin
                 if (write_en[i]) begin
-                    buffer[i] <= data_in[i];
+                    for (int j = 0; j < BUS_WIDTH/DATA_WIDTH; j++) begin
+                        buffer[i * (BUS_WIDTH/DATA_WIDTH) + j] <= data_in[i][(j+1)*DATA_WIDTH-1 -: DATA_WIDTH];
+                    end
                 end
             end
         end

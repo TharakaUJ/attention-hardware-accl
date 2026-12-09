@@ -3,7 +3,9 @@
 module gemm #(
     parameter int DATA_WIDTH = 8,
     parameter int ARRAY_HEIGHT = 4,
-    parameter int ARRAY_WIDTH = 4
+    parameter int ARRAY_WIDTH = 4,
+    parameter int BUFFER_HEIGHT = ARRAY_HEIGHT,
+    parameter int BUFFER_LENGTH = ARRAY_WIDTH
 ) (
     input logic clk,
     input logic rst_n,
@@ -11,9 +13,9 @@ module gemm #(
     input logic start,
     input logic write_en_act [0:ARRAY_HEIGHT*ARRAY_WIDTH-1],
     input logic write_en_weight [0:ARRAY_HEIGHT*ARRAY_WIDTH-1],
-    input logic [DATA_WIDTH-1:0] act_in [0:ARRAY_HEIGHT*ARRAY_WIDTH-1],
-    input logic [DATA_WIDTH-1:0] weight_in [0:ARRAY_HEIGHT*ARRAY_WIDTH-1],
-    output logic [31:0] result_out [0:ARRAY_HEIGHT*ARRAY_WIDTH-1],
+    input logic signed [DATA_WIDTH-1:0] act_in [0:ARRAY_HEIGHT*ARRAY_WIDTH-1],
+    input logic signed [DATA_WIDTH-1:0] weight_in [0:ARRAY_HEIGHT*ARRAY_WIDTH-1],
+    output logic signed [31:0] result_out [0:ARRAY_HEIGHT*ARRAY_WIDTH-1],
     output logic busy
 );
 
@@ -25,6 +27,7 @@ module gemm #(
     logic start_systolic;
     logic read_done_act;
     logic read_done_weight;
+    logic accept;
 
     systolic_array #(
         .DATA_WIDTH(DATA_WIDTH),
@@ -38,11 +41,12 @@ module gemm #(
         .weight_in(weight_wire),
         .act_valid_in(act_valid_wire),
         .weight_valid_in(weight_valid_wire),
-        .result(result_wire)
+        .result(result_wire),
+        .clear(accept)
     );
 
     results_buffer #(
-        .DATA_WIDTH(DATA_WIDTH),
+        .DATA_WIDTH(32),
         .BUFFER_HEIGHT(ARRAY_HEIGHT),
         .BUFFER_WIDTH(ARRAY_WIDTH)
     ) results_buffer_inst (
@@ -55,8 +59,8 @@ module gemm #(
 
     tile_buffer #(
         .DATA_WIDTH(DATA_WIDTH),
-        .BUFFER_HEIGHT(ARRAY_HEIGHT),
-        .BUFFER_LENGTH(ARRAY_WIDTH)
+        .BUFFER_HEIGHT(BUFFER_HEIGHT),
+        .BUFFER_LENGTH(BUFFER_LENGTH)
     ) tile_buffer_inst_act (
         .clk(clk),
         .rst_n(rst_n),
@@ -70,8 +74,8 @@ module gemm #(
 
     tile_buffer #(
         .DATA_WIDTH(DATA_WIDTH),
-        .BUFFER_HEIGHT(ARRAY_HEIGHT),
-        .BUFFER_LENGTH(ARRAY_WIDTH)
+        .BUFFER_HEIGHT(BUFFER_HEIGHT),
+        .BUFFER_LENGTH(BUFFER_LENGTH)
     ) tile_buffer_inst_weight (
         .clk(clk),
         .rst_n(rst_n),
@@ -83,41 +87,37 @@ module gemm #(
         .read_done(read_done_weight)
     );
 
-    // systolic array controller
+
+    localparam int LAST_CYCLE = 3 * ARRAY_HEIGHT;
+    logic [$clog2(LAST_CYCLE+1)-1:0] cycle_cnt;
+
+    assign accept = en && start && !busy;
+
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            for (int i = 0; i < ARRAY_HEIGHT; i++) begin
-                act_valid_wire[i] <= 1'b0;
-            end
-            for (int j = 0; j < ARRAY_WIDTH; j++) begin
-                weight_valid_wire[j] <= 1'b0;
-            end
+            for (int i = 0; i < ARRAY_HEIGHT; i++) act_valid_wire[i] <= 1'b0;
+            for (int j = 0; j < ARRAY_WIDTH; j++) weight_valid_wire[j] <= 1'b0;
             busy <= 1'b0;
             start_systolic <= 1'b0;
+            cycle_cnt <= '0;
         end else if (en) begin
-            if (start) begin
-                for (int i = 0; i < ARRAY_HEIGHT; i++) begin
-                    act_valid_wire[i] <= 1'b1;
-                end
-                for (int j = 0; j < ARRAY_WIDTH; j++) begin
-                    weight_valid_wire[j] <= 1'b1;
-                end
-                busy <= 1'b1;
-                start_systolic <= 1'b1;
+            start_systolic <= accept;
+
+            if (start_systolic) begin
+                for (int i = 0; i < ARRAY_HEIGHT; i++) act_valid_wire[i] <= 1'b1;
+                for (int j = 0; j < ARRAY_WIDTH; j++) weight_valid_wire[j] <= 1'b1;
             end else if (read_done_act && read_done_weight) begin
-                for (int i = 0; i < ARRAY_HEIGHT; i++) begin
-                    act_valid_wire[i] <= 1'b0;
-                end
-                for (int j = 0; j < ARRAY_WIDTH; j++) begin
-                    weight_valid_wire[j] <= 1'b0;
-                end
-                busy <= 1'b0;
-                start_systolic <= 1'b0;
-            end else begin
-                start_systolic <= 1'b0;
+                for (int i = 0; i < ARRAY_HEIGHT; i++) act_valid_wire[i] <= 1'b0;
+                for (int j = 0; j < ARRAY_WIDTH; j++) weight_valid_wire[j] <= 1'b0;
+            end
+
+            if (accept) begin
+                busy <= 1'b1;
+                cycle_cnt <= '0;
+            end else if (busy) begin
+                if (cycle_cnt == LAST_CYCLE) busy <= 1'b0;
+                else cycle_cnt <= cycle_cnt + 1'b1;
             end
         end
     end
-
-
 endmodule

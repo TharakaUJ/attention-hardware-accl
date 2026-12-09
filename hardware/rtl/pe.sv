@@ -58,10 +58,6 @@ module systolic_pe #(
             if (act_valid_in && weight_valid_in)
                 psum_out <= psum_out + product_ext;
         end
-        else begin
-            act_valid_out    <= 1'b0;
-            weight_valid_out <= 1'b0;
-        end
     end
 
 endmodule

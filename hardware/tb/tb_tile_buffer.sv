@@ -14,9 +14,9 @@ module tb_tile_buffer;
     logic read_start;
 
     logic write_en [0:HEIGHT*LENGTH-1];
-    logic [DATA_WIDTH-1:0] data_in [0:HEIGHT*LENGTH-1];
+    logic signed [DATA_WIDTH-1:0] data_in [0:HEIGHT*LENGTH-1];
 
-    logic [DATA_WIDTH-1:0] data_out [0:HEIGHT-1];
+    logic signed [DATA_WIDTH-1:0] data_out [0:HEIGHT-1];
     logic read_done;
 
     tile_buffer #(

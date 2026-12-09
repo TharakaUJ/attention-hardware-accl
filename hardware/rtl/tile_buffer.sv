@@ -14,9 +14,9 @@ module tile_buffer #(
     input logic read_start,
 
     input logic write_en [0:BUFFER_HEIGHT*BUFFER_LENGTH-1],
-    input logic [DATA_WIDTH-1:0] data_in [0:BUFFER_HEIGHT*BUFFER_LENGTH-1],
+    input logic signed [DATA_WIDTH-1:0] data_in [0:BUFFER_HEIGHT*BUFFER_LENGTH-1],
 
-    output logic [DATA_WIDTH-1:0] data_out [0:BUFFER_HEIGHT-1],
+    output logic signed [DATA_WIDTH-1:0] data_out [0:BUFFER_HEIGHT-1],
 
     output logic read_done
 );
@@ -30,7 +30,7 @@ module tile_buffer #(
     logic [PTR_WIDTH-1:0] len_ptr;
     logic reading;
 
-    always_ff @(posedge clk) begin
+    always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             for (int i = 0; i < BUFFER_HEIGHT*BUFFER_LENGTH; i++) begin
                 buffer[i] <= '0;
@@ -44,7 +44,7 @@ module tile_buffer #(
         end
     end
 
-    always_ff @(posedge clk) begin
+    always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             len_ptr  <= '0;
             reading  <= 1'b0;
@@ -56,7 +56,7 @@ module tile_buffer #(
 
         end else begin
 
-            read_done <= 1'b0;
+            if (en) read_done <= 1'b0;
 
             if (read_start) begin
                 len_ptr <= '0;

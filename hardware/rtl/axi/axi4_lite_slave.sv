@@ -5,7 +5,19 @@
 //   0x000  CTRL    RW  bit0 = en, bit1 = start (write 1 -> one-cycle pulse, reads 0)
 //   0x004  STATUS  RO  bit0 = busy
 //   0x100 + 4*i    ACT    [i]  WO  -> write_en_act[i] pulse + act_in[i]
-//   0x200 + 4*i    WEIGHT [i]  WO  -> write_en_weight[i] pulse + weight_in[i]S_WDATA
+//   0x200 + 4*i    WEIGHT [i]  WO  -> write_en_weight[i] pulse + weight_in[i]
+//   0x300 + 4*i    RESULT [i]  RO  <- result_out[i]
+// Add new modules later as new regions (0x4xx, ...).
+module gemm_axil_wrapper #(
+    parameter int DATA_WIDTH    = 8,
+    parameter int BUS_WIDTH     = 32,
+    parameter int ARRAY_HEIGHT  = 4,
+    parameter int ARRAY_WIDTH   = 4,
+    parameter int BUFFER_HEIGHT = ARRAY_HEIGHT,
+    parameter int BUFFER_LENGTH = ARRAY_WIDTH,
+    parameter int ADDR_WIDTH    = 12,
+    localparam int NUM_WORDS    = (BUFFER_HEIGHT * BUFFER_LENGTH * DATA_WIDTH) / BUS_WIDTH,
+    localparam int NUM_RESULTS  = ARRAY_HEIGHT * ARRAY_WIDTH
 ) (
     input  logic                  ACLK,
     input  logic                  ARESETN,

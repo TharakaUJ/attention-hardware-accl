@@ -1,5 +1,5 @@
 # tests/tile_buffer.f
 
-rtl/tile_buffer.sv
+rtl/gemm/tile_buffer.sv
 
-tb/tb_tile_buffer.sv
+tb/gemm/tb_tile_buffer.sv

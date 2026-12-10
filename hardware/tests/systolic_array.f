@@ -1,6 +1,6 @@
 # tests/systolic_array.f
 
-rtl/systolic_array.sv
-rtl/pe.sv
+rtl/gemm/systolic_array.sv
+rtl/gemm/pe.sv
 
-tb/tb_systolic_array.sv
+tb/gemm/tb_systolic_array.sv

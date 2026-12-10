@@ -1,3 +1,3 @@
-rtl/results_buffer.sv
+rtl/gemm/results_buffer.sv
 
-tb/tb_results_buffer.sv
+tb/gemm/tb_results_buffer.sv

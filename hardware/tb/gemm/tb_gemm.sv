@@ -3,27 +3,45 @@
 // Self-checking testbench for gemm (square N x N only).
 //   * act_in and result_out are row-major; weight_in is pre-transposed
 //     (column-major: weight_in[j*N+k] = B[k][j]), as the compiler would emit it
+//   * act_in / weight_in are bus-packed: BUS_WIDTH bits per word, element k of the
+//     flattened tile sits in word k/ELEMS_PER_WORD at bits [(k%ELEMS_PER_WORD)*DW +: DW]
+//     (element 0 in the LSBs)
 //   * result = act * weight, signed
-//   * a one-cycle write_en pulse loads a tile buffer
+//   * a one-cycle write_en pulse per bus word loads a tile buffer
 //   * results are valid as soon as busy falls
 module tb_gemm;
-    localparam int DW      = 8;
-    localparam int N       = 4;
-    localparam int TIMEOUT = 20 * N * N;
+    localparam int DW             = 8;
+    localparam int BUS_WIDTH      = 32;
+    localparam int N              = 4;
+    localparam int TIMEOUT        = 20 * N * N;
+    localparam int ELEMS_PER_WORD = BUS_WIDTH / DW;
+    localparam int NUM_WORDS      = (N * N * DW) / BUS_WIDTH;
+
+    // The tile buffers only support tiles that fill whole bus words
+    initial begin
+        if ((N * N * DW) % BUS_WIDTH != 0)
+            $fatal(1, "N*N*DW must be a multiple of BUS_WIDTH");
+    end
 
     logic clk = 0;
     logic rst_n, en, start, busy;
-    logic write_en_act    [0:N*N-1];
-    logic write_en_weight [0:N*N-1];
-    logic signed [DW-1:0] act_in    [0:N*N-1];
-    logic signed [DW-1:0] weight_in [0:N*N-1];
-    logic signed [31:0]   result_out [0:N*N-1];
+    // write_en keeps N*N entries to match the DUT port; only the first NUM_WORDS are used
+    logic write_en_act    [0:NUM_WORDS-1];
+    logic write_en_weight [0:NUM_WORDS-1];
+    logic signed [BUS_WIDTH-1:0] act_in    [0:NUM_WORDS-1];
+    logic signed [BUS_WIDTH-1:0] weight_in [0:NUM_WORDS-1];
+    logic signed [BUS_WIDTH-1:0]          result_out [0:N*N-1];
 
     int A [0:N*N-1];
     int B [0:N*N-1];
     int errors = 0;
 
-    gemm #(.DATA_WIDTH(DW), .ARRAY_HEIGHT(N), .ARRAY_WIDTH(N)) dut (.*);
+    gemm #(
+        .DATA_WIDTH(DW),
+        .BUS_WIDTH(BUS_WIDTH),
+        .ARRAY_HEIGHT(N),
+        .ARRAY_WIDTH(N)
+    ) dut (.*);
 
     always #500 clk = ~clk;
 
@@ -31,7 +49,9 @@ module tb_gemm;
         rst_n = 0; en = 1; start = 0;
         for (int i = 0; i < N*N; i++) begin
             write_en_act[i] = 0; write_en_weight[i] = 0;
-            act_in[i] = '0;      weight_in[i] = '0;
+        end
+        for (int w = 0; w < NUM_WORDS; w++) begin
+            act_in[w] = '0; weight_in[w] = '0;
         end
         repeat (3) @(negedge clk);
         rst_n = 1;
@@ -39,12 +59,27 @@ module tb_gemm;
     endtask
 
     task automatic load();
-        @(negedge clk);
+        logic [DW-1:0] act_el [0:N*N-1];
+        logic [DW-1:0] wt_el  [0:N*N-1];
+
+        // Flatten: activations row-major, weights pre-transposed
         for (int i = 0; i < N*N; i++) begin
-            act_in[i]    = A[i][DW-1:0];
-            weight_in[(i % N) * N + i / N] = B[i][DW-1:0];
-            write_en_act[i] = 1; write_en_weight[i] = 1;
+            act_el[i]                = A[i][DW-1:0];
+            wt_el[(i % N) * N + i / N] = B[i][DW-1:0];
         end
+
+        @(negedge clk);
+
+        // Pack ELEMS_PER_WORD elements per bus word, element 0 in the LSBs
+        for (int w = 0; w < NUM_WORDS; w++) begin
+            for (int j = 0; j < ELEMS_PER_WORD; j++) begin
+                act_in[w][j*DW +: DW]    = act_el[w * ELEMS_PER_WORD + j];
+                weight_in[w][j*DW +: DW] = wt_el[w * ELEMS_PER_WORD + j];
+            end
+            write_en_act[w]    = 1;
+            write_en_weight[w] = 1;
+        end
+
         @(negedge clk);
         for (int i = 0; i < N*N; i++) begin
             write_en_act[i] = 0; write_en_weight[i] = 0;
@@ -104,7 +139,7 @@ module tb_gemm;
     endtask
 
     initial begin
-        $dumpfile("tb_gemm.vcd");
+        $dumpfile("./build/tb_gemm.vcd");
         $dumpvars(0, tb_gemm);
 
         // identity * B: easiest case for spotting ordering or timing errors

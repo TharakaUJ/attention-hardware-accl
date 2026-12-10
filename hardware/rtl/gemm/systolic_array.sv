@@ -18,7 +18,7 @@ module systolic_array #(
     input logic act_valid_in [0:ARRAY_HEIGHT-1],
     input logic weight_valid_in [0:ARRAY_WIDTH-1],
 
-    output logic signed [31:0] result
+    output logic signed [BUS_WIDTH-1:0] result
         [0:ARRAY_HEIGHT*ARRAY_WIDTH-1]
 );
 

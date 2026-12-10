@@ -30,7 +30,7 @@ module tb_gemm;
     logic write_en_weight [0:N*N-1];
     logic signed [BUS_WIDTH-1:0] act_in    [0:NUM_WORDS-1];
     logic signed [BUS_WIDTH-1:0] weight_in [0:NUM_WORDS-1];
-    logic signed [31:0]          result_out [0:N*N-1];
+    logic signed [BUS_WIDTH-1:0]          result_out [0:N*N-1];
 
     int A [0:N*N-1];
     int B [0:N*N-1];
@@ -139,7 +139,7 @@ module tb_gemm;
     endtask
 
     initial begin
-        $dumpfile("tb_gemm.vcd");
+        $dumpfile("./build/tb_gemm.vcd");
         $dumpvars(0, tb_gemm);
 
         // identity * B: easiest case for spotting ordering or timing errors

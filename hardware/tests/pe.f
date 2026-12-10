@@ -1,5 +1,5 @@
 # tests/pe.f
 
-rtl/pe.sv
+rtl/gemm/pe.sv
 
-tb/tb_pe.sv
+tb/gemm/tb_pe.sv

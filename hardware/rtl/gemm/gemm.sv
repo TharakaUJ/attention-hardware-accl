@@ -17,7 +17,7 @@ module gemm #(
     input logic write_en_weight [0:BUFFER_HEIGHT*BUFFER_LENGTH-1],
     input logic signed [BUS_WIDTH-1:0] act_in [0:NUM_WORDS-1],
     input logic signed [BUS_WIDTH-1:0] weight_in [0:NUM_WORDS-1],
-    output logic signed [31:0] result_out [0:ARRAY_HEIGHT*ARRAY_WIDTH-1],
+    output logic signed [BUS_WIDTH-1:0] result_out [0:ARRAY_HEIGHT*ARRAY_WIDTH-1],
     output logic busy
 );
 
@@ -28,7 +28,7 @@ module gemm #(
 
     logic signed [DATA_WIDTH-1:0] act_wire [0:ARRAY_HEIGHT-1];
     logic signed [DATA_WIDTH-1:0] weight_wire [0:ARRAY_WIDTH-1];
-    logic signed [31:0] result_wire [0:ARRAY_HEIGHT*ARRAY_WIDTH-1];
+    logic signed [BUS_WIDTH-1:0] result_wire [0:ARRAY_HEIGHT*ARRAY_WIDTH-1];
     logic act_valid_wire [0:ARRAY_HEIGHT-1];
     logic weight_valid_wire [0:ARRAY_WIDTH-1];
     logic start_systolic;

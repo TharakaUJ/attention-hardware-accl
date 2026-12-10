@@ -23,7 +23,7 @@ module tb_tile_buffer;
     logic read_start;
 
     // Port keeps HEIGHT*LENGTH entries; only the first NUM_WORDS are used (one per bus word)
-    logic write_en [0:HEIGHT*LENGTH-1];
+    logic write_en [0:NUM_WORDS-1];
     logic signed [BUS_WIDTH-1:0] data_in [0:NUM_WORDS-1];
 
     logic signed [DATA_WIDTH-1:0] data_out [0:HEIGHT-1];

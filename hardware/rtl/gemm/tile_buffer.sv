@@ -14,7 +14,7 @@ module tile_buffer #(
 
     input logic read_start,
 
-    input logic write_en [0:BUFFER_HEIGHT*BUFFER_LENGTH-1],
+    input logic write_en [0:BUFFER_HEIGHT*BUFFER_LENGTH*DATA_WIDTH/BUS_WIDTH-1],
     input logic signed [BUS_WIDTH-1:0] data_in [0:(BUFFER_HEIGHT*BUFFER_LENGTH*DATA_WIDTH/BUS_WIDTH)-1],
 
     output logic signed [DATA_WIDTH-1:0] data_out [0:BUFFER_HEIGHT-1],

@@ -2,7 +2,8 @@
 module systolic_array #(
     parameter int DATA_WIDTH = 8,
     parameter int ARRAY_WIDTH = 16,
-    parameter int ARRAY_HEIGHT = 16
+    parameter int ARRAY_HEIGHT = 16,
+    parameter int BUS_WIDTH = 32
 )(
     input logic clk,
     input logic rst_n,

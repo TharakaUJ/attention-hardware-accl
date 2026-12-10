@@ -26,8 +26,8 @@ module tb_gemm;
     logic clk = 0;
     logic rst_n, en, start, busy;
     // write_en keeps N*N entries to match the DUT port; only the first NUM_WORDS are used
-    logic write_en_act    [0:N*N-1];
-    logic write_en_weight [0:N*N-1];
+    logic write_en_act    [0:NUM_WORDS-1];
+    logic write_en_weight [0:NUM_WORDS-1];
     logic signed [BUS_WIDTH-1:0] act_in    [0:NUM_WORDS-1];
     logic signed [BUS_WIDTH-1:0] weight_in [0:NUM_WORDS-1];
     logic signed [BUS_WIDTH-1:0]          result_out [0:N*N-1];

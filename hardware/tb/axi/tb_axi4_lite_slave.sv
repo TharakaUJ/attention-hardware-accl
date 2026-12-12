@@ -1,132 +1,143 @@
 `timescale 1ps/1ps
-// Self-checking testbench. Activations row-major, weights transposed
-// (column-major B), 4 int8 per 32-bit word (byte 0 = lowest), result_out[i*W+j] = C[i][j].
-module tb_gemm_axil;
-    localparam int H = 4, W = 4, K = 4;           // K = inner dim = tile length
-    localparam int NUM_WORDS = (H*K*8)/32;
+module tb_axil_slave;
+    localparam int A = 4, W = 4, I = 16, R = 16, N = A + W + I;
 
-    logic ACLK = 0, ARESETN = 1;   // 1 then 0 at t=1 so negedge-reset blocks trigger
-    logic [11:0] AWADDR, ARADDR;
-    logic AWVALID = 0, WVALID = 0, BREADY = 0, ARVALID = 0, RREADY = 0;
-    logic [31:0] WDATA, RDATA;
-    logic [3:0] WSTRB = 4'hF;
-    logic AWREADY, WREADY, BVALID, ARREADY, RVALID;
-    logic [1:0] BRESP, RRESP;
+    logic ACLK = 0, ARESETN = 0;
+    logic [11:0] S_AWADDR = '0, S_ARADDR = '0;
+    logic [31:0] S_WDATA = '0, S_RDATA;
+    logic [3:0]  S_WSTRB = '1;
+    logic S_AWVALID = 0, S_WVALID = 0, S_BREADY = 0, S_ARVALID = 0, S_RREADY = 0;
+    logic S_AWREADY, S_WREADY, S_BVALID, S_ARREADY, S_RVALID;
+    logic [1:0] S_BRESP, S_RRESP;
+    logic en, start, busy = 0;
+    logic [31:0] write_bus [0:N-1];
+    logic        write_en  [0:N-1];
+    logic [31:0] read_bus  [0:R-1];
 
-    gemm_axil_wrapper dut (
-        .ACLK, .ARESETN,
-        .S_AWADDR(AWADDR), .S_AWVALID(AWVALID), .S_AWREADY(AWREADY),
-        .S_WDATA(WDATA), .S_WSTRB(WSTRB), .S_WVALID(WVALID), .S_WREADY(WREADY),
-        .S_BRESP(BRESP), .S_BVALID(BVALID), .S_BREADY(BREADY),
-        .S_ARADDR(ARADDR), .S_ARVALID(ARVALID), .S_ARREADY(ARREADY),
-        .S_RDATA(RDATA), .S_RRESP(RRESP), .S_RVALID(RVALID), .S_RREADY(RREADY)
-    );
+    int errors = 0, start_count = 0;
+    int pulses [0:N-1];
 
-    always #5000 ACLK = ~ACLK;   // 100 MHz (timescale is ps)
+    axil_slave dut (.*);
 
-    int errors = 0;
+    always #5 ACLK = ~ACLK;
 
-    task automatic axi_write(input [11:0] addr, input [31:0] data);
-        @(posedge ACLK); #1;
-        AWADDR = addr; AWVALID = 1; WDATA = data; WVALID = 1; BREADY = 1;
-        do @(posedge ACLK); while (!(AWREADY && WREADY));
-        #1; AWVALID = 0; WVALID = 0;
-        do @(posedge ACLK); while (!BVALID);
-        #1; BREADY = 0;
-        if (BRESP !== 2'b00) begin $error("BRESP=%0b", BRESP); errors++; end
+    // count high cycles to prove each strobe lasts exactly one clock
+    always @(negedge ACLK) if (ARESETN) begin
+        if (start) start_count++;
+        for (int i = 0; i < N; i++) if (write_en[i]) pulses[i]++;
+    end
+
+    task automatic check(string name, logic [31:0] got, logic [31:0] exp);
+        if (got !== exp) begin
+            errors++;
+            $display("FAIL %s: got %h, expected %h (t=%0t)", name, got, exp, $time);
+        end
     endtask
 
-    task automatic axi_read(input [11:0] addr, output [31:0] data);
-        @(posedge ACLK); #1;
-        ARADDR = addr; ARVALID = 1; RREADY = 1;
-        do @(posedge ACLK); while (!ARREADY);
-        #1; ARVALID = 0;
-        do @(posedge ACLK); while (!RVALID);
-        data = RDATA;
-        #1; RREADY = 0;
+    task automatic clear_counts();
+        start_count = 0;
+        for (int i = 0; i < N; i++) pulses[i] = 0;
     endtask
 
-    function automatic [31:0] pack4(input byte a, b, c, d);
-        return {d, c, b, a};
-    endfunction
-
-    // Matrices live at module level (iverilog can't pass unpacked arrays to tasks)
-    byte A [0:H-1][0:K-1];
-    byte B [0:K-1][0:W-1];
-    byte flatA [0:H*K-1];
-    byte flatW [0:K*W-1];
-    int  C [0:H-1][0:W-1];
-
-    // Load A, B, run, and compare against golden C = A*B.
-    // tile_buffer streams buffer row r into array row/col r, so PE(i,j) computes
-    //   sum_k actbuf[i*K+k] * wbuf[j*K+k]
-    // => activations are row-major, weights must be stored TRANSPOSED:
-    //   wbuf[j*K+k] = B[k][j]   (i.e. column-major B)
-    task automatic run_gemm(input string name);
-        logic [31:0] r;
-        int timeout;
-        for (int i = 0; i < H; i++) for (int k = 0; k < K; k++) flatA[i*K+k] = A[i][k];
-        for (int k = 0; k < K; k++) for (int j = 0; j < W; j++) flatW[j*K+k] = B[k][j];
-        for (int w = 0; w < NUM_WORDS; w++) begin
-            axi_write(12'h100 + 4*w, pack4(flatA[4*w], flatA[4*w+1], flatA[4*w+2], flatA[4*w+3]));
-            axi_write(12'h200 + 4*w, pack4(flatW[4*w], flatW[4*w+1], flatW[4*w+2], flatW[4*w+3]));
+    // inputs change on negedge; DUT samples on posedge
+    task automatic axi_write(logic [11:0] addr, logic [31:0] data, int bdelay = 0);
+        @(negedge ACLK);
+        S_AWADDR = addr; S_WDATA = data; S_AWVALID = 1; S_WVALID = 1;
+        #1;
+        check("AWREADY", S_AWREADY, 1);
+        check("WREADY", S_WREADY, 1);
+        @(negedge ACLK);
+        S_AWVALID = 0; S_WVALID = 0;
+        repeat (bdelay) begin
+            check("BVALID held", S_BVALID, 1);
+            @(negedge ACLK);
         end
-        axi_write(12'h000, 32'h3);                 // en=1, start=1
-        repeat (4) @(posedge ACLK);
-        timeout = 0;
-        r = 32'h1;
-        while (r[0] && timeout < 200) begin
-            axi_read(12'h004, r);
-            timeout = timeout + 1;
-        end
-        if (r[0]) begin $error("%s: busy timeout", name); errors++; end
-        repeat (8) @(posedge ACLK);
-
-        for (int i = 0; i < H; i++) for (int j = 0; j < W; j++) begin
-            C[i][j] = 0;
-            for (int k = 0; k < K; k++) C[i][j] += int'(A[i][k]) * int'(B[k][j]);
-        end
-        for (int i = 0; i < H; i++) for (int j = 0; j < W; j++) begin
-            axi_read(12'h300 + 4*(i*W+j), r);
-            if ($signed(r) !== C[i][j]) begin
-                $error("%s: C[%0d][%0d] got %0d expected %0d", name, i, j, $signed(r), C[i][j]);
-                errors++;
-            end
-        end
-        $display("[%0t] %s done", $time, name);
+        check("BVALID", S_BVALID, 1);
+        check("BRESP", S_BRESP, 0);
+        S_BREADY = 1;
+        @(negedge ACLK);
+        S_BREADY = 0;
+        check("BVALID clear", S_BVALID, 0);
     endtask
 
-    logic [31:0] rd;
+    task automatic axi_read(logic [11:0] addr, logic [31:0] exp, int rdelay = 0);
+        @(negedge ACLK);
+        S_ARADDR = addr; S_ARVALID = 1;
+        #1;
+        check("ARREADY", S_ARREADY, 1);
+        @(negedge ACLK);
+        S_ARVALID = 0;
+        repeat (rdelay) @(negedge ACLK);
+        check("RVALID", S_RVALID, 1);
+        check($sformatf("RDATA @%h", addr), S_RDATA, exp);
+        check("RRESP", S_RRESP, 0);
+        S_RREADY = 1;
+        @(negedge ACLK);
+        S_RREADY = 0;
+        check("RVALID clear", S_RVALID, 0);
+    endtask
+
+    // write one buffer word and check only that strobe fired
+    task automatic write_word(logic [11:0] addr, int flat);
+        logic [31:0] data;
+        data = $urandom;
+        clear_counts();
+        axi_write(addr, data);
+        check("write_bus", write_bus[flat], data);
+        for (int i = 0; i < N; i++) check($sformatf("pulses[%0d]", i), pulses[i], i == flat);
+    endtask
 
     initial begin
-        $dumpfile("tb_gemm_axil.vcd"); $dumpvars(0, tb_gemm_axil);
-        #1 ARESETN = 0;                // real falling edge for async resets
-        repeat (5) @(posedge ACLK);
+        for (int i = 0; i < R; i++) read_bus[i] = $urandom;
+        repeat (3) @(negedge ACLK);
+        check("reset BVALID", S_BVALID, 0);
+        check("reset RVALID", S_RVALID, 0);
+        check("reset en", en, 0);
         ARESETN = 1;
-        repeat (3) @(posedge ACLK);
 
-        // Test 1: AXI register sanity (layout independent)
-        axi_read(12'h000, rd);  if (rd !== 0) begin $error("CTRL reset value %h", rd); errors++; end
-        axi_write(12'h000, 32'h1);
-        axi_read(12'h000, rd);  if (rd !== 1) begin $error("CTRL readback %h", rd); errors++; end
-        axi_read(12'h004, rd);  if (rd !== 0) begin $error("STATUS should be idle %h", rd); errors++; end
+        // CTRL / STATUS
+        clear_counts();
+        axi_write(12'h000, 32'h3);
+        check("en", en, 1);
+        check("start pulses", start_count, 1);
+        axi_read(12'h000, 32'h1);
+        busy = 1; axi_read(12'h004, 32'h1);
+        busy = 0; axi_read(12'h004, 32'h0);
+        axi_write(12'h000, 32'h0);
+        check("en off", en, 0);
 
-        // Test 2: identity * B  ->  C must equal B (checks weight/result mapping)
-        for (int i = 0; i < H; i++) for (int k = 0; k < K; k++) A[i][k] = (i == k);
-        for (int k = 0; k < K; k++) for (int j = 0; j < W; j++) B[k][j] = k*W + j + 1;
-        run_gemm("identity");
+        // every writable word
+        for (int i = 0; i < A; i++) write_word(12'h100 + 4*i, i);
+        for (int i = 0; i < W; i++) write_word(12'h200 + 4*i, A + i);
+        for (int i = 0; i < I; i++) write_word(12'h400 + 4*i, A + W + i);
 
-        // Test 3: random signed int8
-        repeat (3) begin
-            for (int i = 0; i < H; i++) for (int k = 0; k < K; k++) A[i][k] = $urandom_range(0,255) - 128;
-            for (int k = 0; k < K; k++) for (int j = 0; j < W; j++) B[k][j] = $urandom_range(0,255) - 128;
-            run_gemm("random");
-        end
+        // results, including a stalled master
+        for (int i = 0; i < R; i++) axi_read(12'h300 + 4*i, read_bus[i], i % 3);
 
-        if (errors == 0) $display("PASS: all tests passed");
-        else             $display("FAIL: %0d errors", errors);
+        // unmapped / out of range: no side effects
+        clear_counts();
+        axi_write(12'h100 + 4*A, 32'hFFFF_FFFF);
+        axi_write(12'h300, 32'hFFFF_FFFF);
+        axi_write(12'h500, 32'hFFFF_FFFF, 3);
+        for (int i = 0; i < N; i++) check("stray pulse", pulses[i], 0);
+        check("stray start", start_count, 0);
+        axi_read(12'h500, 32'h0);
+        axi_read(12'h100, 32'h0);
+
+        // AW without W must not be accepted
+        @(negedge ACLK);
+        S_AWVALID = 1;
+        #1;
+        check("AWREADY without W", S_AWREADY, 0);
+        S_AWVALID = 0;
+
+        if (errors == 0) $display("PASS");
+        else $fatal(1, "%0d errors", errors);
         $finish;
     end
 
-    initial begin #50_000_000; $error("global timeout"); $finish; end
+    initial begin
+        #100000;
+        $fatal(1, "timeout");
+    end
 endmodule

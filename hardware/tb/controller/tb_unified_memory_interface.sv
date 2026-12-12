@@ -2,12 +2,16 @@
 module tb_unified_memory_interface;
     localparam int A = 4, W = 4, I = 16, R = 16, N = A + W + I;
 
-    logic [31:0] write_bus [0:N-1];
-    logic        write_en  [0:N-1];
-    logic [31:0] read_bus  [0:R-1];
-    logic        write_en_act [0:A-1], write_en_weight [0:W-1], write_en_inst [0:I-1];
-    logic signed [31:0] act_in [0:A-1], weight_in [0:W-1], result_out [0:R-1];
-    logic [31:0] inst_in [0:I-1];
+    logic [N-1:0][31:0] write_bus;
+    logic [N-1:0] write_en;
+    logic [R-1:0][31:0] read_bus;
+    logic [A-1:0] write_en_act;
+    logic [W-1:0] write_en_weight;
+    logic [I-1:0] write_en_inst;
+    logic [A-1:0][31:0] act_in;
+    logic [W-1:0][31:0] weight_in;
+    logic [R-1:0][31:0] result_out;
+    logic [I-1:0][31:0] inst_in;
     int errors = 0;
 
     // testbench-only clock to pace stimulus and checks
@@ -15,8 +19,9 @@ module tb_unified_memory_interface;
     always #5 clk = ~clk;
 
     // inputs are registered, the same way the AXI slave drives them
-    logic [31:0] next_bus [0:N-1], next_res [0:R-1];
-    logic        next_en  [0:N-1];
+    logic [N-1:0][31:0] next_bus;
+    logic [R-1:0][31:0] next_res;
+    logic [N-1:0] next_en;
     always_ff @(posedge clk) begin
         for (int i = 0; i < N; i++) begin
             write_bus[i] <= next_bus[i];

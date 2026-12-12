@@ -99,7 +99,8 @@ module tb_gemm_axil;
     logic [31:0] rd;
 
     initial begin
-        $dumpfile("tb_gemm_axil.vcd"); $dumpvars(0, tb_gemm_axil);
+        $dumpfile("./build/tb_gemm_axil_slave.vcd");
+        $dumpvars(0, tb_gemm_axil);
         #1 ARESETN = 0;                // real falling edge for async resets
         repeat (5) @(posedge ACLK);
         ARESETN = 1;

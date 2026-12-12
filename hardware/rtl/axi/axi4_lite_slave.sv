@@ -1,23 +1,21 @@
 `timescale 1ps/1ps
-// AXI4-Lite slave wrapper around `gemm`.
+// Standalone AXI4-Lite slave. Connect to unified_memory_interface / gemm one level up.
 //
-// Address decode: addr[11:8] = region (selector), addr[7:2] = word index.
+// Address decode: addr[11:8] = region, addr[7:2] = word index.
 //   0x000  CTRL    RW  bit0 = en, bit1 = start (write 1 -> one-cycle pulse, reads 0)
 //   0x004  STATUS  RO  bit0 = busy
-//   0x100 + 4*i    ACT    [i]  WO  -> write_en_act[i] pulse + act_in[i]
-//   0x200 + 4*i    WEIGHT [i]  WO  -> write_en_weight[i] pulse + weight_in[i]
-//   0x300 + 4*i    RESULT [i]  RO  <- result_out[i]
-// Add new modules later as new regions (0x4xx, ...).
-module gemm_axil_wrapper #(
-    parameter int DATA_WIDTH    = 8,
-    parameter int BUS_WIDTH     = 32,
-    parameter int ARRAY_HEIGHT  = 4,
-    parameter int ARRAY_WIDTH   = 4,
-    parameter int BUFFER_HEIGHT = ARRAY_HEIGHT,
-    parameter int BUFFER_LENGTH = ARRAY_WIDTH,
-    parameter int ADDR_WIDTH    = 12,
-    localparam int NUM_WORDS    = (BUFFER_HEIGHT * BUFFER_LENGTH * DATA_WIDTH) / BUS_WIDTH,
-    localparam int NUM_RESULTS  = ARRAY_HEIGHT * ARRAY_WIDTH
+//   0x100 + 4*i    ACT    [i]  WO
+//   0x200 + 4*i    WEIGHT [i]  WO
+//   0x300 + 4*i    RESULT [i]  RO
+//   0x400 + 4*i    INST   [i]  WO
+module axil_slave #(
+    parameter int BUS_WIDTH          = 32,
+    parameter int ACT_BUFFER_SIZE    = 4,
+    parameter int WGT_BUFFER_SIZE    = 4,
+    parameter int INST_BUFFER_SIZE   = 16,
+    parameter int RESULT_BUFFER_SIZE = 16,
+    parameter int ADDR_WIDTH         = 12,
+    localparam int WRITE_SIZE = ACT_BUFFER_SIZE + WGT_BUFFER_SIZE + INST_BUFFER_SIZE
 ) (
     input  logic                  ACLK,
     input  logic                  ARESETN,
@@ -39,37 +37,21 @@ module gemm_axil_wrapper #(
     output logic [31:0]           S_RDATA,
     output logic [1:0]            S_RRESP,
     output logic                  S_RVALID,
-    input  logic                  S_RREADY
+    input  logic                  S_RREADY,
+
+    // user side
+    output logic                  en,
+    output logic                  start,
+    input  logic                  busy,
+    output logic [BUS_WIDTH-1:0]  write_bus [0:WRITE_SIZE-1],
+    output logic                  write_en  [0:WRITE_SIZE-1],
+    input  logic [BUS_WIDTH-1:0]  read_bus  [0:RESULT_BUFFER_SIZE-1]
 );
-    localparam logic [3:0] R_CTRL = 4'h0, R_ACT = 4'h1, R_WGT = 4'h2, R_RES = 4'h3;
-
-    // ---------------- GEMM signals ----------------
-    logic en_r, start_r, busy;
-    logic write_en_act    [0:NUM_WORDS-1];
-    logic write_en_weight [0:NUM_WORDS-1];
-    logic signed [BUS_WIDTH-1:0] act_in    [0:NUM_WORDS-1];
-    logic signed [BUS_WIDTH-1:0] weight_in [0:NUM_WORDS-1];
-    logic signed [BUS_WIDTH-1:0] result_out [0:NUM_RESULTS-1];
-
-    gemm #(
-        .DATA_WIDTH(DATA_WIDTH),
-        .BUS_WIDTH(BUS_WIDTH),
-        .ARRAY_HEIGHT(ARRAY_HEIGHT),
-        .ARRAY_WIDTH(ARRAY_WIDTH),
-        .BUFFER_HEIGHT(BUFFER_HEIGHT),
-        .BUFFER_LENGTH(BUFFER_LENGTH)
-    ) u_gemm (
-        .clk(ACLK),
-        .rst_n(ARESETN),
-        .en(en_r),
-        .start(start_r),
-        .write_en_act(write_en_act),
-        .write_en_weight(write_en_weight),
-        .act_in(act_in),
-        .weight_in(weight_in),
-        .result_out(result_out),
-        .busy(busy)
-    );
+    localparam logic [3:0] R_CTRL = 4'h0, R_ACT = 4'h1, R_WGT = 4'h2,
+                           R_RES = 4'h3, R_INST = 4'h4;
+    localparam int ACT_BASE  = 0;
+    localparam int WGT_BASE  = ACT_BUFFER_SIZE;
+    localparam int INST_BASE = ACT_BUFFER_SIZE + WGT_BUFFER_SIZE;
 
     // ---------------- Write channel ----------------
     // Accept AW and W together, one write at a time.
@@ -82,44 +64,46 @@ module gemm_axil_wrapper #(
     wire [3:0] wr_region = S_AWADDR[11:8];
     wire [5:0] wr_idx    = S_AWADDR[7:2];
 
+    // AXI address -> flat buffer index
+    logic wr_hit;
+    int   wr_flat;
+    always_comb begin
+        wr_hit  = 1'b0;
+        wr_flat = 0;
+        case (wr_region)
+            R_ACT:  begin wr_hit = wr_idx < ACT_BUFFER_SIZE;        wr_flat = ACT_BASE  + wr_idx; end
+            R_WGT:  begin wr_hit = wr_idx < WGT_BUFFER_SIZE;        wr_flat = WGT_BASE  + wr_idx; end
+            R_INST: begin wr_hit = wr_idx < INST_BUFFER_SIZE; wr_flat = INST_BASE + wr_idx; end
+            default: ;
+        endcase
+    end
+
     always_ff @(posedge ACLK or negedge ARESETN) begin
         if (!ARESETN) begin
             S_BVALID <= 1'b0;
-            en_r     <= 1'b0;
-            start_r  <= 1'b0;
-            for (int i = 0; i < NUM_WORDS; i++) begin
-                write_en_act[i]    <= 1'b0;
-                write_en_weight[i] <= 1'b0;
-                act_in[i]          <= '0;
-                weight_in[i]       <= '0;
+            en     <= 1'b0;
+            start  <= 1'b0;
+            for (int i = 0; i < WRITE_SIZE; i++) begin
+                write_en[i]  <= 1'b0;
+                write_bus[i] <= '0;
             end
         end else begin
             // default: pulses last one cycle
-            start_r <= 1'b0;
-            for (int i = 0; i < NUM_WORDS; i++) begin
-                write_en_act[i]    <= 1'b0;
-                write_en_weight[i] <= 1'b0;
-            end
+            start <= 1'b0;
+            for (int i = 0; i < WRITE_SIZE; i++) write_en[i] <= 1'b0;
 
             if (S_BVALID && S_BREADY) S_BVALID <= 1'b0;
 
             if (wr_fire) begin
                 S_BVALID <= 1'b1;
-                case (wr_region)
-                    R_CTRL: if (wr_idx == 0) begin
-                        en_r    <= S_WDATA[0];
-                        start_r <= S_WDATA[1];
-                    end
-                    R_ACT: if (wr_idx < NUM_WORDS) begin
-                        act_in[wr_idx]       <= S_WDATA[BUS_WIDTH-1:0];
-                        write_en_act[wr_idx] <= 1'b1;
-                    end
-                    R_WGT: if (wr_idx < NUM_WORDS) begin
-                        weight_in[wr_idx]       <= S_WDATA[BUS_WIDTH-1:0];
-                        write_en_weight[wr_idx] <= 1'b1;
-                    end
-                    default: ;
-                endcase
+                if (wr_region == R_CTRL && wr_idx == 0) begin
+                    en    <= S_WDATA[0];
+                    start <= S_WDATA[1];
+                end
+                if (wr_hit) begin
+                    write_bus[wr_flat] <= S_WDATA[BUS_WIDTH-1:0];
+                    write_en[wr_flat]  <= 1'b1;
+                end
             end
         end
     end
@@ -143,10 +127,10 @@ module gemm_axil_wrapper #(
                 S_RDATA  <= '0;
                 case (rd_region)
                     R_CTRL: begin
-                        if (rd_idx == 0) S_RDATA <= {30'b0, 1'b0, en_r};
+                        if (rd_idx == 0) S_RDATA <= {31'b0, en};
                         if (rd_idx == 1) S_RDATA <= {31'b0, busy};
                     end
-                    R_RES: if (rd_idx < NUM_RESULTS) S_RDATA <= result_out[rd_idx];
+                    R_RES: if (rd_idx < RESULT_BUFFER_SIZE) S_RDATA <= read_bus[rd_idx];
                     default: ;
                 endcase
             end

@@ -39,13 +39,13 @@ module systolic_array #(
 
     generate
         // Activation inputs enter from the left
-        for (i = 0; i < ARRAY_HEIGHT; i++) begin
+        for (i = 0; i < ARRAY_HEIGHT; i++) begin : ACT_IN_GEN
             assign act_bus[i][0] = act_in[i];
             assign act_valid_bus[i][0] = act_valid_in[i];
         end
 
         // Weight inputs enter from the top
-        for (j = 0; j < ARRAY_WIDTH; j++) begin
+        for (j = 0; j < ARRAY_WIDTH; j++) begin : WEIGHT_IN_GEN
             assign weight_bus[0][j] = weight_in[j];
             assign weight_valid_bus[0][j] = weight_valid_in[j];
         end

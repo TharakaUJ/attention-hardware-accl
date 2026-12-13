@@ -25,8 +25,9 @@ clean_sim: ## Clean simulation build artifacts
 
 quartus_all: ## Create a Quartus project based on the specified manifest
 	$(MAKE) -C $(QUARTUS_DIR) all
-quartus_build:
-	$(MAKE) -C $(QUARTUS_DIR) build
+
+quartus_open:
+	$(MAKE) -C $(QUARTUS_DIR) open
 
 quartus_prog:
 	$(MAKE) -C $(QUARTUS_DIR) program

@@ -1,66 +1,86 @@
 MANIFEST      ?= systolic_array
-MANIFEST_DIR  := ../../tests
+ROOT          := $(abspath $(CURDIR)/../..)
+MANIFEST_PATH := $(ROOT)/tests/$(MANIFEST).f
 PROJECT_NAME  ?= $(MANIFEST)
-MANIFEST_PATH := $(MANIFEST_DIR)/$(MANIFEST).f
-BUILD_DIR     := ../../build/$(PROJECT_NAME)
+BUILD_DIR     := $(ROOT)/build/$(PROJECT_NAME)
+OUT           := output_files
+SETUP_TCL     := $(CURDIR)/setup.tcl
 
-# Target Board Settings (Default: Terasic DE2-115 / Cyclone IV)
-FAMILY        ?= "Cyclone IV E"
+# Terasic DE2-115 (no quotes inside the values)
+FAMILY        ?= Cyclone IV E
 DEVICE        ?= EP4CE115F29C7
 TOP_LEVEL     ?= $(PROJECT_NAME)
+SDC           ?= $(ROOT)/constraints/$(PROJECT_NAME).sdc
+PINS          ?= $(ROOT)/constraints/$(PROJECT_NAME)_pins.tcl
+CABLE         ?= USB-Blaster
 
-# Extract .sv/.v files and +incdir+ paths from manifest
-FILES   := $(shell grep -Ev '^\s*(#|$$|\+)' $(MANIFEST_PATH) | awk '{print $$1}')
-INCDIRS := $(shell grep -E '^\s*\+incdir\+' $(MANIFEST_PATH) | sed -E 's/^\s*\+incdir\+//')
+IN_BUILD      := cd "$(BUILD_DIR)" &&
+SOF           := $(OUT)/$(PROJECT_NAME).sof
 
-.PHONY: all init add_files set_board compile clean
+.PHONY: all setup lint drc synth fit asm sta power netlist rbf jic reports program clean help
+.NOTPARALLEL:
 
-# Default full build flow
-all: init add_files set_board compile
+all: asm sta reports
 
-# 1. Create folder and initialize empty Quartus project
-init:
-	@mkdir -p $(BUILD_DIR)
-	@echo "Initializing project $(PROJECT_NAME) in $(BUILD_DIR)..."
-	@cd $(BUILD_DIR) && quartus_sh --tcl_eval \
-		project_new -overwrite $(PROJECT_NAME); \
-		project_close
+help:
+	@echo "setup lint synth drc fit asm sta power netlist rbf jic reports program clean"
 
-# 2. Register source files and include directories (re-runnable when manifest changes)
-add_files:
-	@echo "Updating source files in $(PROJECT_NAME)..."
-	@cd $(BUILD_DIR) && quartus_sh --tcl_eval \
-		project_open $(PROJECT_NAME); \
-		remove_all_global_assignments -name SYSTEMVERILOG_FILE; \
-		remove_all_global_assignments -name VERILOG_FILE; \
-		remove_all_global_assignments -name SEARCH_PATH; \
-		foreach inc {$(INCDIRS)} { \
-			set_global_assignment -name SEARCH_PATH ../../$$inc; \
-		}; \
-		foreach f {$(FILES)} { \
-			puts "Adding $$f"; \
-			if {[string match "*.sv" $$f]} { \
-				set_global_assignment -name SYSTEMVERILOG_FILE ../../$$f; \
-			} else { \
-				set_global_assignment -name VERILOG_FILE ../../$$f; \
-			} \
-		}; \
-		project_close
+# Create or refresh the project from the manifest
+setup:
+	@test -f "$(MANIFEST_PATH)" || { echo "Missing manifest: $(MANIFEST_PATH)"; exit 1; }
+	@mkdir -p "$(BUILD_DIR)"
+	$(IN_BUILD) quartus_sh -t "$(SETUP_TCL)" "$(PROJECT_NAME)" "$(ROOT)" \
+		"$(MANIFEST_PATH)" "$(FAMILY)" "$(DEVICE)" "$(TOP_LEVEL)" "$(SDC)" "$(PINS)"
 
-# 3. Configure FPGA family, device, and top-level entity (re-runnable when switching boards)
-set_board:
-	@echo "Configuring device $(DEVICE) ($(FAMILY))..."
-	@cd $(BUILD_DIR) && quartus_sh --tcl_eval \
-		project_open $(PROJECT_NAME); \
-		set_global_assignment -name FAMILY $(FAMILY); \
-		set_global_assignment -name DEVICE $(DEVICE); \
-		set_global_assignment -name TOP_LEVEL_ENTITY $(TOP_LEVEL); \
-		project_close
+open: setup
+	$(IN_BUILD) quartus $(PROJECT_NAME)
 
-# 4. Run full compilation
-compile:
-	@echo "Compiling $(PROJECT_NAME)..."
-	@cd $(BUILD_DIR) && quartus_sh --flow compile $(PROJECT_NAME)
+# Analysis and elaboration: syntax, hierarchy, widths
+lint: setup
+	$(IN_BUILD) quartus_map $(PROJECT_NAME) --analysis_and_elaboration
+
+synth: setup
+	$(IN_BUILD) quartus_map $(PROJECT_NAME)
+
+# Design Assistant (design rule checks)
+drc: synth
+	$(IN_BUILD) quartus_drc $(PROJECT_NAME)
+
+fit: synth
+	$(IN_BUILD) quartus_fit $(PROJECT_NAME)
+
+# Bitstream (.sof)
+asm: fit
+	$(IN_BUILD) quartus_asm $(PROJECT_NAME)
+
+sta: fit
+	$(IN_BUILD) quartus_sta $(PROJECT_NAME)
+
+power: fit sta
+	$(IN_BUILD) quartus_pow $(PROJECT_NAME)
+
+# Gate-level netlist for simulation
+netlist: fit
+	$(IN_BUILD) quartus_eda $(PROJECT_NAME) --simulation --tool=modelsim --format=verilog
+
+rbf: asm
+	$(IN_BUILD) quartus_cpf -c $(SOF) $(OUT)/$(PROJECT_NAME).rbf
+
+# Flash image for the DE2-115 EPCS64
+jic: asm
+	$(IN_BUILD) quartus_cpf -c -d EPCS64 -s EP4CE115 $(SOF) $(OUT)/$(PROJECT_NAME).jic
+
+# Print whatever summaries exist so far
+reports:
+	@for f in "$(BUILD_DIR)/$(OUT)"/*.summary; do \
+		if [ -f "$$f" ]; then echo "=== $$(basename "$$f") ==="; cat "$$f"; fi; \
+	done
+	@echo "Full reports: $(BUILD_DIR)/$(OUT)/*.rpt"
+
+# Programs the existing .sof without rebuilding
+program:
+	$(IN_BUILD) quartus_pgm -c "$(CABLE)" -m jtag -o "p;$(SOF)"
 
 clean:
-	@rm -rf $(BUILD_DIR)
+	@test -n "$(strip $(PROJECT_NAME))" || { echo "PROJECT_NAME is empty"; exit 1; }
+	rm -rf "$(BUILD_DIR)"

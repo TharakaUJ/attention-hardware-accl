@@ -1,7 +1,5 @@
 `timescale 1ps/1ps
 module tb_axil_slave;
-    localparam int A = 4, W = 4, I = 16, R = 16, N = A + W + I;
-
     logic ACLK = 0, ARESETN = 0;
     logic [11:0] S_AWADDR = '0, S_ARADDR = '0;
     logic [31:0] S_WDATA = '0, S_RDATA;
@@ -9,23 +7,17 @@ module tb_axil_slave;
     logic S_AWVALID = 0, S_WVALID = 0, S_BREADY = 0, S_ARVALID = 0, S_RREADY = 0;
     logic S_AWREADY, S_WREADY, S_BVALID, S_ARREADY, S_RVALID;
     logic [1:0] S_BRESP, S_RRESP;
-    logic en, start, busy = 0;
-    logic [31:0] write_bus [0:N-1];
-    logic        write_en  [0:N-1];
-    logic [31:0] read_bus  [0:R-1];
+    logic start, busy = 0, done = 0, error = 0;
+    logic [31:0] act_addr, wgt_addr, res_addr;
 
     int errors = 0, start_count = 0;
-    int pulses [0:N-1];
 
     axil_slave dut (.*);
 
     always #5 ACLK = ~ACLK;
 
-    // count high cycles to prove each strobe lasts exactly one clock
-    always @(negedge ACLK) if (ARESETN) begin
-        if (start) start_count++;
-        for (int i = 0; i < N; i++) if (write_en[i]) pulses[i]++;
-    end
+    // count high cycles to prove `start` lasts exactly one clock
+    always @(negedge ACLK) if (ARESETN && start) start_count++;
 
     task automatic check(string name, logic [31:0] got, logic [31:0] exp);
         if (got !== exp) begin
@@ -34,13 +26,9 @@ module tb_axil_slave;
         end
     endtask
 
-    task automatic clear_counts();
-        start_count = 0;
-        for (int i = 0; i < N; i++) pulses[i] = 0;
-    endtask
-
     // inputs change on negedge; DUT samples on posedge
-    task automatic axi_write(logic [11:0] addr, logic [31:0] data, int bdelay = 0);
+    task automatic axi_write(logic [11:0] addr, logic [31:0] data, int bdelay = 0,
+                             logic [1:0] resp = 2'b00);
         @(negedge ACLK);
         S_AWADDR = addr; S_WDATA = data; S_AWVALID = 1; S_WVALID = 1;
         #1;
@@ -53,7 +41,7 @@ module tb_axil_slave;
             @(negedge ACLK);
         end
         check("BVALID", S_BVALID, 1);
-        check("BRESP", S_BRESP, 0);
+        check("BRESP", S_BRESP, resp);
         S_BREADY = 1;
         @(negedge ACLK);
         S_BREADY = 0;
@@ -77,52 +65,74 @@ module tb_axil_slave;
         check("RVALID clear", S_RVALID, 0);
     endtask
 
-    // write one buffer word and check only that strobe fired
-    task automatic write_word(logic [11:0] addr, int flat);
-        logic [31:0] data;
-        data = $urandom;
-        clear_counts();
-        axi_write(addr, data);
-        check("write_bus", write_bus[flat], data);
-        for (int i = 0; i < N; i++) check($sformatf("pulses[%0d]", i), pulses[i], i == flat);
+    task automatic pulse_end(logic fail);
+        @(negedge ACLK);
+        done = 1; error = fail; busy = 0;
+        @(negedge ACLK);
+        done = 0; error = 0;
     endtask
 
     initial begin
-        for (int i = 0; i < R; i++) read_bus[i] = $urandom;
         repeat (3) @(negedge ACLK);
         check("reset BVALID", S_BVALID, 0);
         check("reset RVALID", S_RVALID, 0);
-        check("reset en", en, 0);
+        check("reset start", start, 0);
         ARESETN = 1;
+        axi_read(12'h04, 32'h0);
 
-        // CTRL / STATUS
-        clear_counts();
-        axi_write(12'h000, 32'h3);
-        check("en", en, 1);
+        // address registers: readback, alignment, delayed handshakes
+        axi_write(12'h08, 32'h1000_0000);
+        axi_write(12'h0C, 32'h2000_0007, 3);
+        axi_write(12'h10, 32'h3000_0010);
+        axi_read(12'h08, 32'h1000_0000);
+        axi_read(12'h0C, 32'h2000_0004, 2);
+        axi_read(12'h10, 32'h3000_0010);
+        check("act_addr", act_addr, 32'h1000_0000);
+        check("wgt_addr", wgt_addr, 32'h2000_0004);
+        check("res_addr", res_addr, 32'h3000_0010);
+
+        // start a job; model the controller raising busy
+        start_count = 0;
+        axi_write(12'h00, 32'h1);
+        busy = 1;
         check("start pulses", start_count, 1);
-        axi_read(12'h000, 32'h1);
-        busy = 1; axi_read(12'h004, 32'h1);
-        busy = 0; axi_read(12'h004, 32'h0);
-        axi_write(12'h000, 32'h0);
-        check("en off", en, 0);
+        axi_read(12'h04, 32'h1);
 
-        // every writable word
-        for (int i = 0; i < A; i++) write_word(12'h100 + 4*i, i);
-        for (int i = 0; i < W; i++) write_word(12'h200 + 4*i, A + i);
-        for (int i = 0; i < I; i++) write_word(12'h400 + 4*i, A + W + i);
+        // locked: start and address writes are rejected
+        axi_write(12'h00, 32'h1, 0, 2'b10);
+        axi_write(12'h08, 32'hDEAD_BEE0, 0, 2'b10);
+        axi_write(12'h0C, 32'hDEAD_BEE0, 0, 2'b10);
+        axi_write(12'h10, 32'hDEAD_BEE0, 0, 2'b10);
+        axi_write(12'h00, 32'h0);
+        check("no extra start", start_count, 1);
+        check("act_addr held", act_addr, 32'h1000_0000);
+        check("wgt_addr held", wgt_addr, 32'h2000_0004);
+        check("res_addr held", res_addr, 32'h3000_0010);
 
-        // results, including a stalled master
-        for (int i = 0; i < R; i++) axi_read(12'h300 + 4*i, read_bus[i], i % 3);
+        // done is sticky
+        pulse_end(0);
+        axi_read(12'h04, 32'h2);
+        axi_read(12'h04, 32'h2);
 
-        // unmapped / out of range: no side effects
-        clear_counts();
-        axi_write(12'h100 + 4*A, 32'hFFFF_FFFF);
-        axi_write(12'h300, 32'hFFFF_FFFF);
-        axi_write(12'h500, 32'hFFFF_FFFF, 3);
-        for (int i = 0; i < N; i++) check("stray pulse", pulses[i], 0);
+        // next start clears flags; failed job sets done and error
+        axi_write(12'h00, 32'h1);
+        busy = 1;
+        axi_read(12'h04, 32'h1);
+        pulse_end(1);
+        axi_read(12'h04, 32'h6);
+        axi_write(12'h00, 32'h1);
+        busy = 1;
+        axi_read(12'h04, 32'h1);
+        pulse_end(0);
+
+        // unmapped: no side effects, no aliasing
+        start_count = 0;
+        axi_write(12'h100, 32'h1);
+        axi_write(12'h808, 32'hFFFF_FFF0);
         check("stray start", start_count, 0);
-        axi_read(12'h500, 32'h0);
+        check("no alias", act_addr, 32'h1000_0000);
         axi_read(12'h100, 32'h0);
+        axi_read(12'h00, 32'h0);
 
         // AW without W must not be accepted
         @(negedge ACLK);

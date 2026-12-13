@@ -13,55 +13,94 @@ TOP_LEVEL     ?= $(PROJECT_NAME)
 SDC           ?= $(ROOT)/constraints/$(PROJECT_NAME).sdc
 PINS          ?= $(ROOT)/constraints/$(PROJECT_NAME)_pins.tcl
 CABLE         ?= USB-Blaster
+EDA_TOOL      ?= modelsim
+# Extra rebuild triggers, such as $readmemh files
+MEM           ?=
 
 IN_BUILD      := cd "$(BUILD_DIR)" &&
 SOF           := $(OUT)/$(PROJECT_NAME).sof
+QFLAGS        := --read_settings_files=on --write_settings_files=off
 
-.PHONY: all setup lint drc synth fit asm sta power netlist rbf jic reports program clean help
+# Manifest contents, used only to decide what is out of date
+HASH          := \#
+TOKENS        := $(shell sed -E 's@(//|$(HASH)).*@@' "$(MANIFEST_PATH)" 2>/dev/null)
+SRCS          := $(addprefix $(ROOT)/,$(filter %.sv %.v %.vhd %.vhdl %.svh %.vh,$(filter-out -% +%,$(TOKENS))))
+INCDIRS       := $(subst +, ,$(patsubst +incdir+%,%,$(filter +incdir+%,$(TOKENS))))
+HDRS          := $(foreach d,$(INCDIRS),$(wildcard $(ROOT)/$(d)/*.svh $(ROOT)/$(d)/*.vh))
+
+STAMP         := $(BUILD_DIR)/.stamp
+CONFIG        := $(FAMILY)|$(DEVICE)|$(TOP_LEVEL)|$(SDC)|$(PINS)|$(MANIFEST_PATH)
+
+# Passed to setup.tcl through the environment, so spaces survive
+export Q_PROJECT := $(PROJECT_NAME)
+export Q_ROOT    := $(ROOT)
+export Q_MANIFEST := $(MANIFEST_PATH)
+export Q_FAMILY  := $(FAMILY)
+export Q_DEVICE  := $(DEVICE)
+export Q_TOP     := $(TOP_LEVEL)
+export Q_SDC     := $(SDC)
+export Q_PINS    := $(PINS)
+export Q_CONFIG  := $(CONFIG)
+
+.PHONY: FORCE open all setup lint drc synth fit asm sta power netlist rbf jic reports program clean help
 .NOTPARALLEL:
 
 all: asm sta reports
 
 help:
-	@echo "setup lint synth drc fit asm sta power netlist rbf jic reports program clean"
+	@echo "open setup lint synth drc fit asm sta power netlist rbf jic reports program clean"
 
-# Create or refresh the project from the manifest
-setup:
-	@test -f "$(MANIFEST_PATH)" || { echo "Missing manifest: $(MANIFEST_PATH)"; exit 1; }
-	@mkdir -p "$(BUILD_DIR)"
-	$(IN_BUILD) quartus_sh -t "$(SETUP_TCL)" "$(PROJECT_NAME)" "$(ROOT)" \
-		"$(MANIFEST_PATH)" "$(FAMILY)" "$(DEVICE)" "$(TOP_LEVEL)" "$(SDC)" "$(PINS)"
+# Rewritten only when a setting changes (e.g. DEVICE=...)
+$(STAMP)/config: FORCE
+	@mkdir -p "$(STAMP)"
+	@printf '%s\n' "$$Q_CONFIG" | cmp -s - "$@" || printf '%s\n' "$$Q_CONFIG" > "$@"
+FORCE:
+
+$(STAMP)/setup: $(STAMP)/config $(MANIFEST_PATH) $(SETUP_TCL) $(wildcard $(SDC) $(PINS))
+	$(IN_BUILD) quartus_sh -t "$(SETUP_TCL)"
+	@touch "$@"
+
+$(STAMP)/synth: $(STAMP)/setup $(SRCS) $(HDRS) $(MEM)
+	$(IN_BUILD) quartus_map $(PROJECT_NAME) $(QFLAGS)
+	@touch "$@"
+
+$(STAMP)/fit: $(STAMP)/synth
+	$(IN_BUILD) quartus_fit $(PROJECT_NAME) $(QFLAGS)
+	@touch "$@"
+
+$(STAMP)/asm: $(STAMP)/fit
+	$(IN_BUILD) quartus_asm $(PROJECT_NAME) $(QFLAGS)
+	@touch "$@"
+
+$(STAMP)/sta: $(STAMP)/fit
+	$(IN_BUILD) quartus_sta $(PROJECT_NAME)
+	@touch "$@"
+
+setup: $(STAMP)/setup
+synth: $(STAMP)/synth
+fit: $(STAMP)/fit
+asm: $(STAMP)/asm
+sta: $(STAMP)/sta
 
 open: setup
 	$(IN_BUILD) quartus $(PROJECT_NAME)
 
 # Analysis and elaboration: syntax, hierarchy, widths
+# It replaces the synthesis database, so the next build re-synthesizes
 lint: setup
-	$(IN_BUILD) quartus_map $(PROJECT_NAME) --analysis_and_elaboration
-
-synth: setup
-	$(IN_BUILD) quartus_map $(PROJECT_NAME)
+	@rm -f "$(STAMP)/synth"
+	$(IN_BUILD) quartus_map $(PROJECT_NAME) $(QFLAGS) --analysis_and_elaboration
 
 # Design Assistant (design rule checks)
-drc: synth
+drc: fit
 	$(IN_BUILD) quartus_drc $(PROJECT_NAME)
-
-fit: synth
-	$(IN_BUILD) quartus_fit $(PROJECT_NAME)
-
-# Bitstream (.sof)
-asm: fit
-	$(IN_BUILD) quartus_asm $(PROJECT_NAME)
-
-sta: fit
-	$(IN_BUILD) quartus_sta $(PROJECT_NAME)
 
 power: fit sta
 	$(IN_BUILD) quartus_pow $(PROJECT_NAME)
 
 # Gate-level netlist for simulation
 netlist: fit
-	$(IN_BUILD) quartus_eda $(PROJECT_NAME) --simulation --tool=modelsim --format=verilog
+	$(IN_BUILD) quartus_eda $(PROJECT_NAME) --simulation --tool=$(EDA_TOOL) --format=verilog
 
 rbf: asm
 	$(IN_BUILD) quartus_cpf -c $(SOF) $(OUT)/$(PROJECT_NAME).rbf

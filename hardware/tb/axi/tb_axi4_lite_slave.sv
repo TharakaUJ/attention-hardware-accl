@@ -1,5 +1,5 @@
 `timescale 1ps/1ps
-module tb_axil_slave;
+module tb_axi4_lite_slave;
     logic ACLK = 0, ARESETN = 0;
     logic [11:0] S_AWADDR = '0, S_ARADDR = '0;
     logic [31:0] S_WDATA = '0, S_RDATA;
@@ -12,7 +12,7 @@ module tb_axil_slave;
 
     int errors = 0, start_count = 0;
 
-    axil_slave dut (.*);
+    axi4_lite_slave dut (.*);
 
     always #5 ACLK = ~ACLK;
 

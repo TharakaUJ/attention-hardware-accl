@@ -58,6 +58,8 @@ module tb_gemm;
         @(negedge clk);
     endtask
 
+    logic [BUS_WIDTH-1:0] act_word, wgt_word;
+
     task automatic load();
         logic [DW-1:0] act_el [0:N*N-1];
         logic [DW-1:0] wt_el  [0:N*N-1];
@@ -73,9 +75,11 @@ module tb_gemm;
         // Pack ELEMS_PER_WORD elements per bus word, element 0 in the LSBs
         for (int w = 0; w < NUM_WORDS; w++) begin
             for (int j = 0; j < ELEMS_PER_WORD; j++) begin
-                act_in[w][j*DW +: DW]    = act_el[w * ELEMS_PER_WORD + j];
-                weight_in[w][j*DW +: DW] = wt_el[w * ELEMS_PER_WORD + j];
+                act_word[j*DW +: DW] = act_el[w * ELEMS_PER_WORD + j];
+                wgt_word[j*DW +: DW] = wt_el[w * ELEMS_PER_WORD + j];
             end
+            act_in[w]    = act_word;   // one select at a time keeps Icarus happy
+            weight_in[w] = wgt_word;
             write_en_act[w]    = 1;
             write_en_weight[w] = 1;
         end

@@ -11,13 +11,13 @@ logic rst_n = 0;
 logic en = 0;
 logic clear = 0;
 
-logic signed [7:0] act_in [0:H-1];
-logic signed [7:0] weight_in [0:W-1];
+logic [H-1:0][7:0] act_in;
+logic [W-1:0][7:0] weight_in;
 
-logic act_valid_in [0:H-1];
-logic weight_valid_in [0:W-1];
+logic [H-1:0] act_valid_in;
+logic [W-1:0] weight_valid_in;
 
-logic signed [31:0] result [0:H*W-1];
+logic [H*W-1:0][31:0] result;
 
 logic signed [7:0] A [0:H-1][0:K-1];
 logic signed [7:0] B [0:K-1][0:W-1];
@@ -125,10 +125,10 @@ initial begin
 
             $display("C[%0d][%0d] = %0d, Expected = %0d",
                         i, j,
-                        result[i*W+j],
+                        $signed(result[i*W+j]),
                         expected[i][j]);
 
-            if (result[i*W+j] !== expected[i][j])
+            if ($signed(result[i*W+j]) !== expected[i][j])
                 $fatal(1, "ARRAY FAILED at C[%0d][%0d]", i, j);
 
         end

@@ -10,17 +10,14 @@ module systolic_array #(
     input logic en,
     input logic clear,
 
-    input logic signed [DATA_WIDTH-1:0] act_in
-        [0:ARRAY_HEIGHT-1],
+    input logic [ARRAY_HEIGHT-1:0][DATA_WIDTH-1:0] act_in,
 
-    input logic signed [DATA_WIDTH-1:0] weight_in
-        [0:ARRAY_WIDTH-1],
+    input logic [ARRAY_WIDTH-1:0][DATA_WIDTH-1:0] weight_in,
 
-    input logic act_valid_in [0:ARRAY_HEIGHT-1],
-    input logic weight_valid_in [0:ARRAY_WIDTH-1],
+    input logic [ARRAY_HEIGHT-1:0] act_valid_in,
+    input logic [ARRAY_WIDTH-1:0] weight_valid_in,
 
-    output logic signed [BUS_WIDTH-1:0] result
-        [0:ARRAY_HEIGHT*ARRAY_WIDTH-1]
+    output logic [ARRAY_HEIGHT*ARRAY_WIDTH-1:0][BUS_WIDTH-1:0] result
 );
 
     logic signed [DATA_WIDTH-1:0] act_bus

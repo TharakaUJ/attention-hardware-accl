@@ -31,12 +31,11 @@ module gemm #(
             $fatal(1, "BUFFER_HEIGHT*BUFFER_LENGTH*DATA_WIDTH must be a multiple of BUS_WIDTH");
     end
 
-    logic signed [DATA_WIDTH-1:0] act_wire [0:ARRAY_HEIGHT-1];
-    logic signed [DATA_WIDTH-1:0] weight_wire [0:ARRAY_WIDTH-1];
-    logic signed [BUS_WIDTH-1:0] result_wire [0:ARRAY_HEIGHT*ARRAY_WIDTH-1];
-    logic signed [BUS_WIDTH-1:0] result_q [0:ARRAY_HEIGHT*ARRAY_WIDTH-1];
-    logic act_valid_wire [0:ARRAY_HEIGHT-1];
-    logic weight_valid_wire [0:ARRAY_WIDTH-1];
+    logic [ARRAY_HEIGHT-1:0][DATA_WIDTH-1:0] act_wire;
+    logic [ARRAY_WIDTH-1:0][DATA_WIDTH-1:0] weight_wire;
+    logic [ARRAY_HEIGHT*ARRAY_WIDTH-1:0][BUS_WIDTH-1:0] result_wire;
+    logic [ARRAY_HEIGHT-1:0] act_valid_wire;
+    logic [ARRAY_WIDTH-1:0] weight_valid_wire;
     logic start_systolic;
     logic read_done_act;
     logic read_done_weight;
@@ -67,12 +66,9 @@ module gemm #(
         .rst_n(rst_n),
         .en(en),
         .data_in(result_wire),
-        .data_out(result_q)
+        .data_out(result_out)
     );
 
-    for (genvar r = 0; r < ARRAY_HEIGHT*ARRAY_WIDTH; r++) begin : RESULT_PACK
-        assign result_out[r] = result_q[r];
-    end
 
     tile_buffer #(
         .DATA_WIDTH(DATA_WIDTH),

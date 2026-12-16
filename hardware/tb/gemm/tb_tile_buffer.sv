@@ -25,7 +25,7 @@ module tb_tile_buffer;
     logic [NUM_WORDS-1:0] write_en;
     logic [NUM_WORDS-1:0][BUS_WIDTH-1:0] data_in;
 
-    logic signed [DATA_WIDTH-1:0] data_out [0:HEIGHT-1];
+    logic [HEIGHT-1:0][DATA_WIDTH-1:0] data_out;
     logic read_done;
 
     tile_buffer #(
@@ -45,7 +45,7 @@ module tb_tile_buffer;
     );
 
     // Same inputs with TRANSPOSE=1: the stored tile is the transpose
-    logic signed [DATA_WIDTH-1:0] data_out_t [0:HEIGHT-1];
+    logic [HEIGHT-1:0][DATA_WIDTH-1:0] data_out_t;
     logic read_done_t;
 
     tile_buffer #(
@@ -64,6 +64,8 @@ module tb_tile_buffer;
         .data_out(data_out_t),
         .read_done(read_done_t)
     );
+
+    logic [BUS_WIDTH-1:0] word;
 
     initial clk = 0;
     always #5 clk = ~clk;
@@ -170,8 +172,9 @@ module tb_tile_buffer;
             for (int j = 0; j < ELEMS_PER_WORD; j++) begin
                 int k;
                 k = w * ELEMS_PER_WORD + j;
-                data_in[w][j*DATA_WIDTH +: DATA_WIDTH] = expected_value(k / LENGTH, k % LENGTH);
+                word[j*DATA_WIDTH +: DATA_WIDTH] = expected_value(k / LENGTH, k % LENGTH);
             end
+            data_in[w] = word;
         end
 
         @(posedge clk);

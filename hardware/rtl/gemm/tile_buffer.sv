@@ -18,7 +18,7 @@ module tile_buffer #(
     input logic [BUFFER_HEIGHT*BUFFER_LENGTH*DATA_WIDTH/BUS_WIDTH-1:0] write_en,
     input logic [BUFFER_HEIGHT*BUFFER_LENGTH*DATA_WIDTH/BUS_WIDTH-1:0][BUS_WIDTH-1:0] data_in,
 
-    output logic signed [DATA_WIDTH-1:0] data_out [0:BUFFER_HEIGHT-1],
+    output logic [BUFFER_HEIGHT-1:0][DATA_WIDTH-1:0] data_out,
 
     output logic read_done
 );
@@ -32,6 +32,8 @@ module tile_buffer #(
     logic [PTR_WIDTH-1:0] len_ptr;
     logic reading;
 
+    logic [BUS_WIDTH-1:0] word;
+
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             for (int i = 0; i < BUFFER_HEIGHT*BUFFER_LENGTH; i++) begin
@@ -39,10 +41,11 @@ module tile_buffer #(
             end
         end else begin
             for (int i = 0; i < BUFFER_HEIGHT*BUFFER_LENGTH*DATA_WIDTH/BUS_WIDTH; i++) begin
+                word = data_in[i];   // single select first: Icarus rejects data_in[i][...]
                 if (write_en[i]) begin
                     for (int j = 0; j < BUS_WIDTH/DATA_WIDTH; j++) begin
                         buffer[TRANSPOSE ? j * BUFFER_LENGTH + i
-                                         : i * (BUS_WIDTH/DATA_WIDTH) + j] <= data_in[i][(j+1)*DATA_WIDTH-1 -: DATA_WIDTH];
+                                         : i * (BUS_WIDTH/DATA_WIDTH) + j] <= word[j*DATA_WIDTH +: DATA_WIDTH];
                     end
                 end
             end

@@ -14,7 +14,7 @@
 //
 // While locked (start or busy), starts and address writes return SLVERR.
 // WSTRB is ignored (full-word writes only). Address bits [1:0] are forced to 0.
-module axil_slave #(
+module axi4_lite_slave #(
     parameter int ADDR_WIDTH = 12
 ) (
     input  logic                  ACLK,

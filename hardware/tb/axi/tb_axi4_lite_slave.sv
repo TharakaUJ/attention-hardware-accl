@@ -8,7 +8,7 @@ module tb_axi4_lite_slave;
     logic S_AWREADY, S_WREADY, S_BVALID, S_ARREADY, S_RVALID;
     logic [1:0] S_BRESP, S_RRESP;
     logic start, busy = 0, done = 0, error = 0;
-    logic [31:0] act_addr, wgt_addr, res_addr;
+    logic [31:0] inst_addr, inst_len;
 
     int errors = 0, start_count = 0;
 
@@ -81,15 +81,12 @@ module tb_axi4_lite_slave;
         axi_read(12'h04, 32'h0);
 
         // address registers: readback, alignment, delayed handshakes
-        axi_write(12'h08, 32'h1000_0000);
-        axi_write(12'h0C, 32'h2000_0007, 3);
-        axi_write(12'h10, 32'h3000_0010);
-        axi_read(12'h08, 32'h1000_0000);
-        axi_read(12'h0C, 32'h2000_0004, 2);
-        axi_read(12'h10, 32'h3000_0010);
-        check("act_addr", act_addr, 32'h1000_0000);
-        check("wgt_addr", wgt_addr, 32'h2000_0004);
-        check("res_addr", res_addr, 32'h3000_0010);
+        axi_write(12'h08, 32'h1000_0003, 3);     // low bits forced to 0
+        axi_write(12'h0C, 32'd24);               // length is a plain word count
+        axi_read(12'h08, 32'h1000_0000, 2);
+        axi_read(12'h0C, 32'd24);
+        check("inst_addr", inst_addr, 32'h1000_0000);
+        check("inst_len", inst_len, 32'd24);
 
         // start a job; model the controller raising busy
         start_count = 0;
@@ -102,12 +99,10 @@ module tb_axi4_lite_slave;
         axi_write(12'h00, 32'h1, 0, 2'b10);
         axi_write(12'h08, 32'hDEAD_BEE0, 0, 2'b10);
         axi_write(12'h0C, 32'hDEAD_BEE0, 0, 2'b10);
-        axi_write(12'h10, 32'hDEAD_BEE0, 0, 2'b10);
         axi_write(12'h00, 32'h0);
         check("no extra start", start_count, 1);
-        check("act_addr held", act_addr, 32'h1000_0000);
-        check("wgt_addr held", wgt_addr, 32'h2000_0004);
-        check("res_addr held", res_addr, 32'h3000_0010);
+        check("inst_addr held", inst_addr, 32'h1000_0000);
+        check("inst_len held", inst_len, 32'd24);
 
         // done is sticky
         pulse_end(0);
@@ -130,7 +125,10 @@ module tb_axi4_lite_slave;
         axi_write(12'h100, 32'h1);
         axi_write(12'h808, 32'hFFFF_FFF0);
         check("stray start", start_count, 0);
-        check("no alias", act_addr, 32'h1000_0000);
+        axi_write(12'h10, 32'h1234_5678);        // the old RES_ADDR slot is unmapped now
+        axi_read(12'h10, 32'h0);
+        check("no alias", inst_addr, 32'h1000_0000);
+        check("no alias len", inst_len, 32'd24);
         axi_read(12'h100, 32'h0);
         axi_read(12'h00, 32'h0);
 

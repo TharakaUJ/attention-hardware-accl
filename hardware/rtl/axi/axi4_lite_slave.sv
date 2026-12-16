@@ -3,9 +3,8 @@
 //
 //   0x00  CTRL      WO  bit0 = start (one-cycle pulse), reads 0
 //   0x04  STATUS    RO  bit0 = busy, bit1 = done, bit2 = error
-//   0x08  ACT_ADDR  RW  activation source
-//   0x0C  WGT_ADDR  RW  weight source
-//   0x10  RES_ADDR  RW  result destination
+//   0x08  INST_ADDR RW  first instruction block in system memory (byte address)
+//   0x0C  INST_LEN  RW  length of that first block in words
 //
 // Controller contract:
 //   busy  : level, must be high from the cycle after `start` until the job ends
@@ -41,15 +40,14 @@ module axi4_lite_slave #(
 
     // to / from the controller
     output logic                  start,
-    output logic [31:0]           act_addr,
-    output logic [31:0]           wgt_addr,
-    output logic [31:0]           res_addr,
+    output logic [31:0]           inst_addr,
+    output logic [31:0]           inst_len,
     input  logic                  busy,
     input  logic                  done,
     input  logic                  error
 );
     typedef logic [ADDR_WIDTH-3:0] word_t;
-    localparam word_t W_CTRL = 0, W_STATUS = 1, W_ACT = 2, W_WGT = 3, W_RES = 4;
+    localparam word_t W_CTRL = 0, W_STATUS = 1, W_INST_ADDR = 2, W_INST_LEN = 3;
     localparam logic [1:0] OKAY = 2'b00, SLVERR = 2'b10;
 
     logic done_r, error_r;
@@ -62,7 +60,7 @@ module axi4_lite_slave #(
 
     wire word_t wr_word   = S_AWADDR[ADDR_WIDTH-1:2];
     wire        start_req = wr_word == W_CTRL && S_WDATA[0];
-    wire        addr_reg  = wr_word == W_ACT || wr_word == W_WGT || wr_word == W_RES;
+    wire        addr_reg  = wr_word == W_INST_ADDR || wr_word == W_INST_LEN;
     wire        reject    = locked && (start_req || addr_reg);
 
     always_ff @(posedge ACLK or negedge ARESETN) begin
@@ -70,9 +68,8 @@ module axi4_lite_slave #(
             S_BVALID <= 1'b0;
             S_BRESP  <= OKAY;
             start    <= 1'b0;
-            act_addr <= '0;
-            wgt_addr <= '0;
-            res_addr <= '0;
+            inst_addr <= '0;
+            inst_len  <= '0;
             done_r   <= 1'b0;
             error_r  <= 1'b0;
         end else begin
@@ -90,9 +87,8 @@ module axi4_lite_slave #(
                         done_r  <= 1'b0;
                         error_r <= 1'b0;
                     end
-                    if (wr_word == W_ACT) act_addr <= {S_WDATA[31:2], 2'b00};
-                    if (wr_word == W_WGT) wgt_addr <= {S_WDATA[31:2], 2'b00};
-                    if (wr_word == W_RES) res_addr <= {S_WDATA[31:2], 2'b00};
+                    if (wr_word == W_INST_ADDR) inst_addr <= {S_WDATA[31:2], 2'b00};
+                    if (wr_word == W_INST_LEN)  inst_len  <= S_WDATA;
                 end
             end
         end
@@ -115,9 +111,8 @@ module axi4_lite_slave #(
                 S_RVALID <= 1'b1;
                 case (rd_word)
                     W_STATUS: S_RDATA <= {29'b0, error_r, done_r, locked};
-                    W_ACT:    S_RDATA <= act_addr;
-                    W_WGT:    S_RDATA <= wgt_addr;
-                    W_RES:    S_RDATA <= res_addr;
+                    W_INST_ADDR: S_RDATA <= inst_addr;
+                    W_INST_LEN:  S_RDATA <= inst_len;
                     default:  S_RDATA <= '0;
                 endcase
             end

@@ -9,7 +9,7 @@ module unified_memory_interface #(
     parameter int WGT_BUFFER_SIZE    = 4,
     parameter int INST_BUFFER_SIZE   = 16,
     parameter int RESULT_BUFFER_SIZE = 16,
-    localparam int WRITE_SIZE = ACT_BUFFER_SIZE + WGT_BUFFER_SIZE + INST_BUFFER_SIZE
+    parameter int WRITE_SIZE = ACT_BUFFER_SIZE + WGT_BUFFER_SIZE + INST_BUFFER_SIZE
 ) (
     // from / to the AXI slave
     input  logic [WRITE_SIZE-1:0][BUS_WIDTH-1:0] write_bus,

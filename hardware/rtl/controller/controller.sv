@@ -26,8 +26,8 @@ module controller #(
     parameter int WGT_BUFFER_SIZE    = 4,
     parameter int INST_BUFFER_SIZE   = 16,
     parameter int RESULT_BUFFER_SIZE = 16,
-    localparam int INST_ADDR_W = $clog2(INST_BUFFER_SIZE),
-    localparam int PC_W        = INST_ADDR_W + 1
+    parameter int INST_ADDR_W = $clog2(INST_BUFFER_SIZE),
+    parameter int PC_W        = INST_ADDR_W + 1
 ) (
     input  logic clk,
     input  logic rst_n,

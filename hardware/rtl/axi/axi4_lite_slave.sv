@@ -58,7 +58,8 @@ module axi4_lite_slave #(
     assign S_AWREADY = wr_fire;
     assign S_WREADY  = wr_fire;
 
-    wire word_t wr_word   = S_AWADDR[ADDR_WIDTH-1:2];
+    word_t wr_word;
+    assign wr_word   = S_AWADDR[ADDR_WIDTH-1:2];
     wire        start_req = wr_word == W_CTRL && S_WDATA[0];
     wire        addr_reg  = wr_word == W_INST_ADDR || wr_word == W_INST_LEN;
     wire        reject    = locked && (start_req || addr_reg);
@@ -99,7 +100,8 @@ module axi4_lite_slave #(
     assign S_ARREADY = rd_fire;
     assign S_RRESP   = OKAY;
 
-    wire word_t rd_word = S_ARADDR[ADDR_WIDTH-1:2];
+    word_t rd_word;
+    assign rd_word = S_ARADDR[ADDR_WIDTH-1:2];
 
     always_ff @(posedge ACLK or negedge ARESETN) begin
         if (!ARESETN) begin

@@ -8,7 +8,7 @@
 module instruction_buffer #(
     parameter int BUS_WIDTH = 32,
     parameter int SIZE      = 16,                 // words, at least 2
-    localparam int ADDR_W   = $clog2(SIZE)
+    parameter int ADDR_W   = $clog2(SIZE)
 ) (
     input  logic clk,
     input  logic rst_n,

@@ -22,11 +22,10 @@ module tb_tile_buffer;
     logic en;
     logic read_start;
 
-    // Port keeps HEIGHT*LENGTH entries; only the first NUM_WORDS are used (one per bus word)
-    logic write_en [0:NUM_WORDS-1];
-    logic signed [BUS_WIDTH-1:0] data_in [0:NUM_WORDS-1];
+    logic [NUM_WORDS-1:0] write_en;
+    logic [NUM_WORDS-1:0][BUS_WIDTH-1:0] data_in;
 
-    logic signed [DATA_WIDTH-1:0] data_out [0:HEIGHT-1];
+    logic [HEIGHT-1:0][DATA_WIDTH-1:0] data_out;
     logic read_done;
 
     tile_buffer #(
@@ -44,6 +43,29 @@ module tb_tile_buffer;
         .data_out(data_out),
         .read_done(read_done)
     );
+
+    // Same inputs with TRANSPOSE=1: the stored tile is the transpose
+    logic [HEIGHT-1:0][DATA_WIDTH-1:0] data_out_t;
+    logic read_done_t;
+
+    tile_buffer #(
+        .DATA_WIDTH(DATA_WIDTH),
+        .BUS_WIDTH(BUS_WIDTH),
+        .BUFFER_HEIGHT(HEIGHT),
+        .BUFFER_LENGTH(LENGTH),
+        .TRANSPOSE(1)
+    ) dut_t (
+        .clk(clk),
+        .rst_n(rst_n),
+        .en(en),
+        .read_start(read_start),
+        .write_en(write_en),
+        .data_in(data_in),
+        .data_out(data_out_t),
+        .read_done(read_done_t)
+    );
+
+    logic [BUS_WIDTH-1:0] word;
 
     initial clk = 0;
     always #5 clk = ~clk;
@@ -73,6 +95,9 @@ module tb_tile_buffer;
         logic [DATA_WIDTH-1:0] expected;
 
         begin
+            if (read_done_t !== read_done)
+                $fatal(1, "Transposed read_done differs at cycle %0d", cycle);
+
             for (int row = 0; row < HEIGHT; row++) begin
 
                 col = cycle - row;
@@ -81,6 +106,10 @@ module tb_tile_buffer;
                     expected = expected_value(row, col);
                 else
                     expected = '0;
+
+                if (data_out_t[row] !== ((col >= 0 && col < LENGTH) ? expected_value(col, row) : 8'd0))
+                    $fatal(1, "Transpose mismatch: cycle=%0d row=%0d got=%0d",
+                           cycle, row, data_out_t[row]);
 
                 if (data_out[row] !== expected) begin
                     $error(
@@ -101,8 +130,7 @@ module tb_tile_buffer;
         en = 0;
         read_start = 0;
 
-        for (int i = 0; i < HEIGHT*LENGTH; i++)
-            write_en[i] = 0;
+        write_en = '0;
 
         for (int w = 0; w < NUM_WORDS; w++)
             data_in[w] = '0;
@@ -144,8 +172,9 @@ module tb_tile_buffer;
             for (int j = 0; j < ELEMS_PER_WORD; j++) begin
                 int k;
                 k = w * ELEMS_PER_WORD + j;
-                data_in[w][j*DATA_WIDTH +: DATA_WIDTH] = expected_value(k / LENGTH, k % LENGTH);
+                word[j*DATA_WIDTH +: DATA_WIDTH] = expected_value(k / LENGTH, k % LENGTH);
             end
+            data_in[w] = word;
         end
 
         @(posedge clk);
@@ -153,9 +182,7 @@ module tb_tile_buffer;
 
         @(negedge clk);
 
-        for (int i = 0; i < HEIGHT*LENGTH; i++) begin
-            write_en[i] = 0;
-        end
+        write_en = '0;
 
         $display("Tile loaded successfully.");
 

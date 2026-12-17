@@ -8,8 +8,8 @@ module results_buffer #(
     input logic clk,
     input logic rst_n,
     input logic en,
-    input logic signed [DATA_WIDTH-1:0] data_in [0:BUFFER_HEIGHT*BUFFER_WIDTH-1],
-    output logic signed [DATA_WIDTH-1:0] data_out [0:BUFFER_HEIGHT*BUFFER_WIDTH-1]
+    input logic [BUFFER_HEIGHT*BUFFER_WIDTH-1:0][DATA_WIDTH-1:0] data_in,
+    output logic [BUFFER_HEIGHT*BUFFER_WIDTH-1:0][DATA_WIDTH-1:0] data_out
 
 );
 

@@ -11,8 +11,8 @@ logic clk;
 logic rst_n;
 logic en;
 
-logic signed [DATA_WIDTH-1:0] data_in [0:TOTAL-1];
-logic signed [DATA_WIDTH-1:0] data_out [0:TOTAL-1];
+logic [TOTAL-1:0][DATA_WIDTH-1:0] data_in;
+logic [TOTAL-1:0][DATA_WIDTH-1:0] data_out;
 
 // --------------------------------------------
 // DUT

@@ -13,24 +13,29 @@ module gemm #(
     input logic rst_n,
     input logic en,
     input logic start,
-    input logic write_en_act [0:NUM_WORDS-1],
-    input logic write_en_weight [0:NUM_WORDS-1],
-    input logic signed [BUS_WIDTH-1:0] act_in [0:NUM_WORDS-1],
-    input logic signed [BUS_WIDTH-1:0] weight_in [0:NUM_WORDS-1],
-    output logic signed [BUS_WIDTH-1:0] result_out [0:ARRAY_HEIGHT*ARRAY_WIDTH-1],
+    input logic accumulate,   // sampled with start: 1 = add onto previous result
+    input logic [NUM_WORDS-1:0] write_en_act,
+    input logic [NUM_WORDS-1:0] write_en_weight,
+    input logic [NUM_WORDS-1:0][BUS_WIDTH-1:0] act_in,
+    input logic [NUM_WORDS-1:0][BUS_WIDTH-1:0] weight_in,
+    output logic [ARRAY_HEIGHT*ARRAY_WIDTH-1:0][BUS_WIDTH-1:0] result_out,
     output logic busy
 );
 
     initial begin
+        if (BUFFER_LENGTH * DATA_WIDTH != BUS_WIDTH)
+            $fatal(1, "weight transpose needs exactly one bus word per row");
+        if (ARRAY_HEIGHT != ARRAY_WIDTH || BUFFER_HEIGHT != ARRAY_HEIGHT || BUFFER_LENGTH != ARRAY_WIDTH)
+            $fatal(1, "gemm supports only square arrays with matching tile buffers");
         if ((BUFFER_HEIGHT * BUFFER_LENGTH * DATA_WIDTH) % BUS_WIDTH != 0)
             $fatal(1, "BUFFER_HEIGHT*BUFFER_LENGTH*DATA_WIDTH must be a multiple of BUS_WIDTH");
     end
 
-    logic signed [DATA_WIDTH-1:0] act_wire [0:ARRAY_HEIGHT-1];
-    logic signed [DATA_WIDTH-1:0] weight_wire [0:ARRAY_WIDTH-1];
-    logic signed [BUS_WIDTH-1:0] result_wire [0:ARRAY_HEIGHT*ARRAY_WIDTH-1];
-    logic act_valid_wire [0:ARRAY_HEIGHT-1];
-    logic weight_valid_wire [0:ARRAY_WIDTH-1];
+    logic [ARRAY_HEIGHT-1:0][DATA_WIDTH-1:0] act_wire;
+    logic [ARRAY_WIDTH-1:0][DATA_WIDTH-1:0] weight_wire;
+    logic [ARRAY_HEIGHT*ARRAY_WIDTH-1:0][BUS_WIDTH-1:0] result_wire;
+    logic [ARRAY_HEIGHT-1:0] act_valid_wire;
+    logic [ARRAY_WIDTH-1:0] weight_valid_wire;
     logic start_systolic;
     logic read_done_act;
     logic read_done_weight;
@@ -49,7 +54,7 @@ module gemm #(
         .act_valid_in(act_valid_wire),
         .weight_valid_in(weight_valid_wire),
         .result(result_wire),
-        .clear(accept)
+        .clear(accept && !accumulate)
     );
 
     results_buffer #(
@@ -63,6 +68,7 @@ module gemm #(
         .data_in(result_wire),
         .data_out(result_out)
     );
+
 
     tile_buffer #(
         .DATA_WIDTH(DATA_WIDTH),
@@ -84,7 +90,8 @@ module gemm #(
         .DATA_WIDTH(DATA_WIDTH),
         .BUS_WIDTH(BUS_WIDTH),
         .BUFFER_HEIGHT(BUFFER_HEIGHT),
-        .BUFFER_LENGTH(BUFFER_LENGTH)
+        .BUFFER_LENGTH(BUFFER_LENGTH),
+        .TRANSPOSE(1)
     ) tile_buffer_inst_weight (
         .clk(clk),
         .rst_n(rst_n),

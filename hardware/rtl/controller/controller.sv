@@ -21,6 +21,12 @@
 //   5  FETCH     load `length` words from `address` over the instruction buffer
 //                and continue from its first word. Must be the last instruction
 //                of its block: the buffer is overwritten while it executes.
+//   8  LOAD_SM   system memory -> softmax input (SM_IN_SIZE words: one tile row of S,
+//                its int32 tiles as STORE wrote them, one after another)
+//   9  SOFTMAX   word0 [5:0] shift (0..62), word1 multiplier. Runs the softmax unit on
+//                the loaded tile row (see softmax.sv).
+//  10  STORE_P   softmax output (SM_OUT_SIZE words: int8 P tiles, LOAD_ACT layout)
+//                -> system memory at word1
 //
 // Errors (all end the job with done + error): bad opcode, bad FETCH length, a failed
 // AXI command, or running past the end of the fetched block without HALT/FETCH.
@@ -31,6 +37,8 @@ module controller #(
     parameter int INST_BUFFER_SIZE   = 16,
     parameter int RESULT_BUFFER_SIZE = 16,
     parameter int QUANT_BUFFER_SIZE  = 4,
+    parameter int SM_IN_SIZE         = 64,
+    parameter int SM_OUT_SIZE        = 16,
     parameter int INST_ADDR_W = $clog2(INST_BUFFER_SIZE),
     parameter int PC_W        = INST_ADDR_W + 1
 ) (
@@ -71,18 +79,29 @@ module controller #(
     output logic [31:0] quant_multiplier,
     output logic [5:0]  quant_shift,
     output logic [7:0]  quant_zero_point,
-    output logic        quant_relu
+    output logic        quant_relu,
+
+    // softmax
+    output logic        sm_start,
+    input  logic        sm_busy,
+    output logic [31:0] sm_multiplier,
+    output logic [5:0]  sm_shift
 );
     localparam logic [3:0] OP_HALT = 4'd0, OP_LOAD_ACT = 4'd1, OP_LOAD_WGT = 4'd2,
                            OP_GEMM = 4'd3, OP_STORE = 4'd4, OP_FETCH = 4'd5,
-                           OP_REQUANT = 4'd6, OP_STORE_Q = 4'd7;
+                           OP_REQUANT = 4'd6, OP_STORE_Q = 4'd7,
+                           OP_LOAD_SM = 4'd8, OP_SOFTMAX = 4'd9, OP_STORE_P = 4'd10;
 
-    localparam int WGT_BASE  = ACT_BUFFER_SIZE;
-    localparam int INST_BASE = ACT_BUFFER_SIZE + WGT_BUFFER_SIZE;
+    // buffer word indices on the memory interface (see unified_memory_interface.sv)
+    localparam int WGT_BASE    = ACT_BUFFER_SIZE;
+    localparam int INST_BASE   = ACT_BUFFER_SIZE + WGT_BUFFER_SIZE;
+    localparam int SM_IN_BASE  = INST_BASE + INST_BUFFER_SIZE;
+    localparam int SM_OUT_BASE = RESULT_BUFFER_SIZE + QUANT_BUFFER_SIZE;
 
     typedef enum logic [3:0] {S_IDLE, S_CMD, S_CMD_WAIT, S_DECODE,
                               S_GEMM_START, S_GEMM_WAIT,
-                              S_QUANT_START, S_QUANT_WAIT, S_FINISH} state_t;
+                              S_QUANT_START, S_QUANT_WAIT,
+                              S_SM_START, S_SM_WAIT, S_FINISH} state_t;
     state_t state;
 
     logic [PC_W-1:0] pc;            // word index of the next instruction
@@ -102,6 +121,7 @@ module controller #(
     assign cmd_words       = c_words;
     assign gemm_start      = state == S_GEMM_START;
     assign quant_start     = state == S_QUANT_START;
+    assign sm_start        = state == S_SM_START;
 
     wire [3:0] opcode = inst_word0[31:28];
 
@@ -127,6 +147,8 @@ module controller #(
             quant_shift      <= '0;
             quant_zero_point <= '0;
             quant_relu       <= 1'b0;
+            sm_multiplier    <= '0;
+            sm_shift         <= '0;
         end else begin
             done  <= 1'b0;
             error <= 1'b0;
@@ -219,6 +241,33 @@ module controller #(
                                 end
                             end
 
+                            OP_LOAD_SM: begin
+                                c_write <= 1'b0;
+                                c_addr  <= inst_word1;
+                                c_index <= 8'(SM_IN_BASE);
+                                c_words <= 8'(SM_IN_SIZE);
+                                state   <= S_CMD;
+                            end
+
+                            OP_SOFTMAX: begin
+                                if (inst_word0[5:0] == 6'd63) begin
+                                    err   <= 1'b1;      // shift range is 0..62
+                                    state <= S_FINISH;
+                                end else begin
+                                    sm_shift      <= inst_word0[5:0];
+                                    sm_multiplier <= inst_word1;
+                                    state         <= S_SM_START;
+                                end
+                            end
+
+                            OP_STORE_P: begin
+                                c_write <= 1'b1;
+                                c_addr  <= inst_word1;
+                                c_index <= 8'(SM_OUT_BASE);
+                                c_words <= 8'(SM_OUT_SIZE);
+                                state   <= S_CMD;
+                            end
+
                             OP_FETCH: begin
                                 if (len_ok(32'(inst_word0[7:0]))) begin
                                     c_write     <= 1'b0;
@@ -249,6 +298,10 @@ module controller #(
                 // quant_start is high for this one cycle; busy is high the next
                 S_QUANT_START: state <= S_QUANT_WAIT;
                 S_QUANT_WAIT:  if (!quant_busy) state <= S_DECODE;
+
+                // sm_start is high for this one cycle; busy is high the next
+                S_SM_START: state <= S_SM_WAIT;
+                S_SM_WAIT:  if (!sm_busy) state <= S_DECODE;
 
                 S_FINISH: begin
                     done  <= 1'b1;

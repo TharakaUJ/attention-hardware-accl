@@ -53,6 +53,39 @@ def to_int8(x, scale):
     return np.clip(np.rint(x / scale), -127, 127).astype(np.int64)
 
 
+# ---------------------------------------------------------------------------------------
+# REQUANT: int32 accumulator -> int8, bit-exact copy of hardware/rtl/quantizer/quantizer.sv
+#
+# A GEMM gives acc = sum(qa * qb), whose real value is acc * sa * sb. To store it as int8
+# with output scale so we need  q = acc * M  with the real number  M = sa * sb / so.
+# The hardware cannot multiply by a real number, so M is written as  multiplier / 2^shift.
+# ---------------------------------------------------------------------------------------
+def requant_params(m):
+    """Real scale 0 < m < 1 -> (multiplier, shift) with m ~= multiplier / 2^shift.
+
+    shift is made as large as possible while multiplier still fits in a signed 32-bit
+    register (< 2^31), so the multiplier keeps ~31 significant bits.
+    """
+    assert 0 < m < 1
+    shift = 0
+    while shift < 62 and round(m * 2 ** (shift + 1)) < 2 ** 31:
+        shift += 1
+    return round(m * 2 ** shift), shift
+
+
+def requant(acc, multiplier, shift, zero_point=0, relu=False):
+    """Same arithmetic as quantizer.sv: round half up, arithmetic shift, clamp."""
+    acc = np.asarray(acc, dtype=np.int64)
+    prod = acc * multiplier                       # fits in int64 for |acc|, |mult| < 2^31
+    if shift == 0:
+        r = prod
+    else:
+        r = (prod + (1 << (shift - 1))) >> shift  # numpy >> on int64 is arithmetic
+    r = r + zero_point
+    lo = zero_point if relu else -128
+    return np.clip(r, lo, 127)
+
+
 if __name__ == "__main__":
     w = load_weights()
     xs = [load_case(n)[0] for n in range(N_CASES)]
@@ -66,3 +99,12 @@ if __name__ == "__main__":
         s = scale_for(np.abs(w[n]).max())
         err = np.abs(to_int8(w[n], s) * s - w[n]).max()
         print(f"W{n}    max|w| {s * 127:.4f}  scale {s:.6f}  max rounding error {err:.6f}")
+
+    # REQUANT check on known numbers
+    mult, sh = requant_params(0.25)
+    assert (mult, sh) == (2 ** 30, 32), (mult, sh)
+    assert list(requant([4, 5, 6, -6, -5, 1000, -1000], mult, sh)) == [1, 1, 2, -1, -1, 127, -128]
+    assert list(requant([-5, 3], mult, sh, zero_point=10, relu=True)) == [10, 11]
+    m = 0.0123456
+    mult, sh = requant_params(m)
+    print(f"REQUANT  M {m} -> multiplier {mult}, shift {sh}  (relative error {abs(mult / 2 ** sh - m) / m:.1e})")

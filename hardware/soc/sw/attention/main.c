@@ -3,8 +3,9 @@
 //   S       = Q K^T            GEMM     int32, 16 x 16
 //   P       = softmax(S)       Nios V   int8 0..127, 16 x 16 (softmax.c)
 //   O       = REQUANT(P V)     GEMM     int8, 16 x 64
-// Runs twice: all in plain C (baseline.c), then with the GEMMs on the accelerator.
-// Both are compared with the Python model and timed per stage.
+// The baseline (all in plain C, baseline.c) runs on case 0 for the speed comparison;
+// the accelerator runs every test case (attn_data.h: trained and random inputs). Every
+// run is compared with the Python model bit for bit and timed per stage.
 #include <stdint.h>
 #include <stdio.h>
 
@@ -23,6 +24,8 @@ _Static_assert(SOFTMAX_EXP_FRAC == SM_EXP_FRAC && SOFTMAX_RECIP_SHIFT == SM_RECI
 _Static_assert(N == ACC_SM_COLS, "the softmax unit is built for rows of ACC_SM_COLS");
 #define NT  (N / ACC_T)               // tiles along N
 #define DT  (D / ACC_T)               // tiles along D
+
+static int cs;                        // current test case (index into attn_data.h)
 
 // Results, row-major (both runs write them, then they are checked)
 static int8_t  q[N][D], k[N][D], v[N][D];
@@ -81,11 +84,11 @@ static void attention_sw(void)
 {
     laps_t *l = &sw_laps;
     lap_start(l);
-    sw_gemm(&attn_x[0][0], &attn_wq[0][0], N, D, D, ATTN_Q_MULT, ATTN_Q_SHIFT, &q[0][0], 0);
+    sw_gemm(&attn_x[cs][0][0], &attn_wq[0][0], N, D, D, ATTN_Q_MULT, ATTN_Q_SHIFT, &q[0][0], 0);
     lap(l, "Q", 0);
-    sw_gemm(&attn_x[0][0], &attn_wk[0][0], N, D, D, ATTN_K_MULT, ATTN_K_SHIFT, &k[0][0], 0);
+    sw_gemm(&attn_x[cs][0][0], &attn_wk[0][0], N, D, D, ATTN_K_MULT, ATTN_K_SHIFT, &k[0][0], 0);
     lap(l, "K", 0);
-    sw_gemm(&attn_x[0][0], &attn_wv[0][0], N, D, D, ATTN_V_MULT, ATTN_V_SHIFT, &v[0][0], 0);
+    sw_gemm(&attn_x[cs][0][0], &attn_wv[0][0], N, D, D, ATTN_V_MULT, ATTN_V_SHIFT, &v[0][0], 0);
     lap(l, "V", 0);
     sw_gemm(&q[0][0], &k[0][0], N, D, N, 0, 0, 0, &s[0][0]);
     lap(l, "S", 0);
@@ -180,8 +183,8 @@ static int attention_acc(void)
     laps_t *l = &acc_laps;
     int err = 0;
     lap_start(l);
-    acc_pack_a(&attn_x[0][0], N, D, X_A);
-    acc_pack_b(&attn_x[0][0], N, D, X_B);
+    acc_pack_a(&attn_x[cs][0][0], N, D, X_A);
+    acc_pack_b(&attn_x[cs][0][0], N, D, X_B);
     lap(l, "pack X", 0);
     err |= acc_run(&prog_q);   lap(l, "Q", acc_cyc_run);
     err |= acc_run(&prog_kt);  lap(l, "K^T", acc_cyc_run);
@@ -242,37 +245,49 @@ static void clear_outputs(void)
 static int check_outputs(const char *run)
 {
     int e = 0;
-    e += check_i8("Q", &q[0][0], &attn_expected_q[0][0], N, D);
-    e += check_i8("K", &k[0][0], &attn_expected_k[0][0], N, D);
-    e += check_i8("V", &v[0][0], &attn_expected_v[0][0], N, D);
-    e += check_i32("S", &s[0][0], &attn_expected_s[0][0], N, N);
-    e += check_i8("P", &p[0][0], &attn_expected_p[0][0], N, N);
-    e += check_i8("O", &o[0][0], &attn_expected_o[0][0], N, D);
-    printf("%s: Q K V S P O vs Python, %d mismatches\n", run, e);
+    e += check_i8("Q", &q[0][0], &attn_expected_q[cs][0][0], N, D);
+    e += check_i8("K", &k[0][0], &attn_expected_k[cs][0][0], N, D);
+    e += check_i8("V", &v[0][0], &attn_expected_v[cs][0][0], N, D);
+    e += check_i32("S", &s[0][0], &attn_expected_s[cs][0][0], N, N);
+    e += check_i8("P", &p[0][0], &attn_expected_p[cs][0][0], N, N);
+    e += check_i8("O", &o[0][0], &attn_expected_o[cs][0][0], N, D);
+    printf("%-11s case %d (%-9s): Q K V S P O vs Python, %d mismatches", run, cs,
+           attn_case_name[cs], e);
     return e;
 }
 
 int main(void)
 {
-    printf("\nattention: software vs accelerator\n");
+    printf("\nattention accelerator demo: 16 x 16 tokens x 64 features, %d test cases\n",
+           ATTN_CASES);
     int errors = 0;
 
+    // software baseline, case 0
+    cs = 0;
     clear_outputs();
     attention_sw();
-    errors += check_outputs("software   ");
+    errors += check_outputs("software");
+    printf("\n");
 
+    // accelerator: every case
     if (setup()) { printf("FAIL: program does not fit\n"); return 1; }
-    clear_outputs();
-    if (attention_acc()) { printf("FAIL: accelerator error or timeout\n"); return 1; }
-    errors += check_outputs("accelerator");
-    printf("O row 0: %d %d %d %d ...\n", o[0][0], o[0][1], o[0][2], o[0][3]);
+    uint32_t acc_case0 = 0;
+    for (cs = 0; cs < ATTN_CASES; cs++) {
+        clear_outputs();
+        if (attention_acc()) { printf("FAIL: accelerator error or timeout\n"); return 1; }
+        errors += check_outputs("accelerator");
+        printf(", %lu cycles\n", (unsigned long)lap_total(&acc_laps));
+        if (cs == 0) acc_case0 = lap_total(&acc_laps);
+    }
 
-    lap_print("software", &sw_laps);
-    lap_print("accelerator", &acc_laps);
-    uint32_t t_sw = lap_total(&sw_laps), t_acc = lap_total(&acc_laps);
-    printf("\nspeedup %lu.%01lux\n", (unsigned long)(t_sw / t_acc),
-           (unsigned long)(t_sw * 10 / t_acc % 10));
+    // timing of case 0 (acc_laps holds the last case; all cases take the same time)
+    lap_print("software, case 0", &sw_laps);
+    lap_print("accelerator, last case", &acc_laps);
+    uint32_t t_sw = lap_total(&sw_laps);
+    printf("\nspeedup (case 0) %lu.%01lux\n", (unsigned long)(t_sw / acc_case0),
+           (unsigned long)(t_sw * 10 / acc_case0 % 10));
 
-    printf(errors ? "FAIL\n" : "PASS\n");
+    printf(errors ? "FAIL: %d mismatches\n" : "PASS: all %d cases match the Python model\n",
+           errors ? errors : ATTN_CASES);
     return 0;
 }

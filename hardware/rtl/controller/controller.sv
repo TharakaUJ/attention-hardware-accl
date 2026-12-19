@@ -63,8 +63,8 @@ module controller #(
     input  logic        cmd_ready,
     output logic        cmd_write,
     output logic [31:0] cmd_addr,
-    output logic [7:0]  cmd_index,
-    output logic [7:0]  cmd_words,
+    output logic [15:0] cmd_index,
+    output logic [15:0] cmd_words,
     input  logic        cmd_done,
     input  logic        cmd_error,
 
@@ -110,7 +110,7 @@ module controller #(
 
     logic        c_write;
     logic [31:0] c_addr;
-    logic [7:0]  c_index, c_words;
+    logic [15:0] c_index, c_words;   // buffer words: first, count
 
     assign busy            = state != S_IDLE;
     assign rd_addr         = pc[INST_ADDR_W-1:0];
@@ -160,8 +160,8 @@ module controller #(
                     if (len_ok(inst_len)) begin
                         c_write     <= 1'b0;
                         c_addr      <= inst_addr;
-                        c_index     <= 8'(INST_BASE);
-                        c_words     <= inst_len[7:0];
+                        c_index     <= 16'(INST_BASE);
+                        c_words     <= 16'(inst_len[7:0]);
                         valid_words <= PC_W'(inst_len);
                         state       <= S_CMD;
                     end else begin
@@ -194,24 +194,24 @@ module controller #(
                             OP_LOAD_ACT: begin
                                 c_write <= 1'b0;
                                 c_addr  <= inst_word1;
-                                c_index <= 8'(0);
-                                c_words <= 8'(ACT_BUFFER_SIZE);
+                                c_index <= 16'(0);
+                                c_words <= 16'(ACT_BUFFER_SIZE);
                                 state   <= S_CMD;
                             end
 
                             OP_LOAD_WGT: begin
                                 c_write <= 1'b0;
                                 c_addr  <= inst_word1;
-                                c_index <= 8'(WGT_BASE);
-                                c_words <= 8'(WGT_BUFFER_SIZE);
+                                c_index <= 16'(WGT_BASE);
+                                c_words <= 16'(WGT_BUFFER_SIZE);
                                 state   <= S_CMD;
                             end
 
                             OP_STORE: begin
                                 c_write <= 1'b1;
                                 c_addr  <= inst_word1;
-                                c_index <= 8'(0);
-                                c_words <= 8'(RESULT_BUFFER_SIZE);
+                                c_index <= 16'(0);
+                                c_words <= 16'(RESULT_BUFFER_SIZE);
                                 state   <= S_CMD;
                             end
 
@@ -223,8 +223,8 @@ module controller #(
                             OP_STORE_Q: begin
                                 c_write <= 1'b1;
                                 c_addr  <= inst_word1;
-                                c_index <= 8'(RESULT_BUFFER_SIZE);
-                                c_words <= 8'(QUANT_BUFFER_SIZE);
+                                c_index <= 16'(RESULT_BUFFER_SIZE);
+                                c_words <= 16'(QUANT_BUFFER_SIZE);
                                 state   <= S_CMD;
                             end
 
@@ -244,8 +244,8 @@ module controller #(
                             OP_LOAD_SM: begin
                                 c_write <= 1'b0;
                                 c_addr  <= inst_word1;
-                                c_index <= 8'(SM_IN_BASE);
-                                c_words <= 8'(SM_IN_SIZE);
+                                c_index <= 16'(SM_IN_BASE);
+                                c_words <= 16'(SM_IN_SIZE);
                                 state   <= S_CMD;
                             end
 
@@ -263,8 +263,8 @@ module controller #(
                             OP_STORE_P: begin
                                 c_write <= 1'b1;
                                 c_addr  <= inst_word1;
-                                c_index <= 8'(SM_OUT_BASE);
-                                c_words <= 8'(SM_OUT_SIZE);
+                                c_index <= 16'(SM_OUT_BASE);
+                                c_words <= 16'(SM_OUT_SIZE);
                                 state   <= S_CMD;
                             end
 
@@ -272,8 +272,8 @@ module controller #(
                                 if (len_ok(32'(inst_word0[7:0]))) begin
                                     c_write     <= 1'b0;
                                     c_addr      <= inst_word1;
-                                    c_index     <= 8'(INST_BASE);
-                                    c_words     <= inst_word0[7:0];
+                                    c_index     <= 16'(INST_BASE);
+                                    c_words     <= 16'(inst_word0[7:0]);
                                     valid_words <= PC_W'(inst_word0[7:0]);
                                     pc          <= '0;   // new block starts at word 0
                                     state       <= S_CMD;

@@ -21,8 +21,8 @@ module axi4_master #(
     output logic                  cmd_ready,
     input  logic                  cmd_write,
     input  logic [ADDR_WIDTH-1:0] cmd_addr,    // byte address, bits [1:0] ignored
-    input  logic [7:0]            cmd_index,   // first buffer word
-    input  logic [7:0]            cmd_words,   // number of 32-bit words
+    input  logic [15:0]           cmd_index,   // first buffer word
+    input  logic [15:0]           cmd_words,   // number of 32-bit words
     output logic                  cmd_done,
     output logic                  cmd_error,
 

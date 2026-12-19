@@ -84,7 +84,7 @@ module accelerator #(
     // controller <-> master
     logic        cmd_valid, cmd_ready, cmd_write, cmd_done, cmd_error;
     logic [31:0] cmd_addr;
-    logic [7:0]  cmd_index, cmd_words;
+    logic [15:0] cmd_index, cmd_words;
 
     // master <-> memory interface
     logic [WRITE_SIZE-1:0][BUS_WIDTH-1:0]         write_bus;

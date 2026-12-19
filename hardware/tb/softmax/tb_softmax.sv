@@ -1,11 +1,12 @@
 `timescale 1ps/1ps
 
 // Self-checking bench for the softmax unit against softmax_fixed() in model/attn_int8.py.
-// Vectors: python3 model/gen_softmax.py -> tb/vectors/softmax/tests.hex
-//   number of tests, then per test: multiplier, shift, 64 S words, 16 expected P words
-module tb_softmax;
-    localparam int IN = 64, OUT = 16, PER_TEST = 2 + IN + OUT, MAX_TESTS = 100;
-    localparam int CYCLES = 4 * (7 * 16 + 31);       // documented run time
+// Vectors: python3 model/gen_softmax.py -> tb/vectors/softmax/tests.hex (T = 4, 4 rows)
+//                                          tb/vectors/softmax/tests_t16.hex (T = 16, 1 row)
+//   number of tests, then per test: multiplier, shift, IN S words, OUT expected P words
+module tb_softmax #(parameter int T = 4, parameter int ROWS = 4);
+    localparam int IN = ROWS * 16, OUT = ROWS * 4, PER_TEST = 2 + IN + OUT, MAX_TESTS = 300;
+    localparam int CYCLES = ROWS * (7 * 16 + 31);    // documented run time
 
     logic clk = 0, rst_n = 0, start = 0, busy;
     logic [IN-1:0]         write_en = '0;
@@ -16,7 +17,7 @@ module tb_softmax;
 
     always #5 clk = ~clk;
 
-    softmax dut (.*);
+    softmax #(.T(T), .ROWS(ROWS)) dut (.*);
 
     logic [31:0] vec [1 + MAX_TESTS * PER_TEST];
     int errors = 0;
@@ -24,7 +25,8 @@ module tb_softmax;
     int base, cycles;                                // per test: first vector word, busy cycles
 
     initial begin
-        $readmemh("tb/vectors/softmax/tests.hex", vec);
+        if (T == 4) $readmemh("tb/vectors/softmax/tests.hex", vec);
+        else        $readmemh("tb/vectors/softmax/tests_t16.hex", vec);
         repeat (3) @(posedge clk);
         rst_n = 1;
 

@@ -67,8 +67,11 @@ module accelerator #(
     localparam int WGT_BUFFER_SIZE    = ACT_BUFFER_SIZE;
     localparam int RESULT_BUFFER_SIZE = ARRAY_SIZE * ARRAY_SIZE;
     localparam int QUANT_BUFFER_SIZE  = ARRAY_SIZE * ARRAY_SIZE * 8 / BUS_WIDTH;
-    localparam int SM_IN_SIZE         = ARRAY_SIZE * SM_COLS;            // int32 S tile row
-    localparam int SM_OUT_SIZE        = ARRAY_SIZE * SM_COLS * 8 / BUS_WIDTH;  // int8 P
+    // softmax rows per SOFTMAX: a whole tile row when a row of S spans several tiles,
+    // one row when it fits in one tile (its 16 words are then contiguous)
+    localparam int SM_ROWS            = (SM_COLS == ARRAY_SIZE) ? 1 : ARRAY_SIZE;
+    localparam int SM_IN_SIZE         = SM_ROWS * SM_COLS;                  // int32 S
+    localparam int SM_OUT_SIZE        = SM_ROWS * SM_COLS * 8 / BUS_WIDTH;  // int8 P
     localparam int READ_SIZE          = RESULT_BUFFER_SIZE + QUANT_BUFFER_SIZE + SM_OUT_SIZE;
     localparam int WRITE_SIZE         = ACT_BUFFER_SIZE + WGT_BUFFER_SIZE + INST_BUFFER_SIZE +
                                         SM_IN_SIZE;
@@ -260,7 +263,8 @@ module accelerator #(
     );
 
     softmax #(
-        .ROWS(ARRAY_SIZE),
+        .T(ARRAY_SIZE),
+        .ROWS(SM_ROWS),
         .COLS(SM_COLS)
     ) u_sm (
         .clk, .rst_n,

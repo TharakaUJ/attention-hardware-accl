@@ -21,8 +21,8 @@
 //   5  FETCH     load `length` words from `address` over the instruction buffer
 //                and continue from its first word. Must be the last instruction
 //                of its block: the buffer is overwritten while it executes.
-//   8  LOAD_SM   system memory -> softmax input (SM_IN_SIZE words: one tile row of S,
-//                its int32 tiles as STORE wrote them, one after another)
+//   8  LOAD_SM   system memory -> softmax input (SM_IN_SIZE words of S, as STORE wrote
+//                them: one tile row on a 4 x 4 array, one row on 16 x 16)
 //   9  SOFTMAX   word0 [5:0] shift (0..62), word1 multiplier. Runs the softmax unit on
 //                the loaded tile row (see softmax.sv).
 //  10  STORE_P   softmax output (SM_OUT_SIZE words: int8 P tiles, LOAD_ACT layout)

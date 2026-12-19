@@ -2,16 +2,16 @@
 Generate the softmax unit's exp ROM and its test vectors from softmax_fixed().
 
     python3 model/gen_softmax.py   -> hardware/rtl/softmax/softmax_exp_rom.sv
-                                      hardware/tb/vectors/softmax/tests.hex
+                                      hardware/tb/vectors/softmax/tests.hex      (T = 4)
+                                      hardware/tb/vectors/softmax/tests_t16.hex  (T = 16)
 
-The unit works on one tile row of S: 4 rows x 16 columns of int32, stored as the four
-4x4 int32 tiles STORE writes (tile jb = words 16 jb .. 16 jb + 15, row by row):
-    in word   16 * (col / 4) + 4 * row + col % 4
-Its output is the four int8 P tiles of that tile row, in A-tile layout (LOAD_ACT):
-    out word  4 * (col / 4) + row,  byte col % 4
+Layout for T x T tiles (softmax.sv), int32 word / int8 byte:
+    (col / T) * T * T + row * T + col % T
+T = 4:  4 rows x 16 columns (one tile row: four 4x4 tiles)
+T = 16: 1 row x 16 columns (one row inside a 16x16 tile, i.e. plain order)
 
-tests.hex: the number of tests, then per test
-    multiplier, shift, 64 S words, 16 expected P words
+Each file: the number of tests, then per test
+    multiplier, shift, ROWS * 16 S words, ROWS * 4 expected P words
 Tests: every tile row of the 5 trained cases, then random rows (wide ranges so that
 exp underflows to 0, equal values, other multipliers and shifts).
 """
@@ -28,21 +28,26 @@ VEC_DIR = os.path.join(HW, "tb", "vectors", "softmax")
 ROWS, COLS = 4, 16
 
 
-def in_words(s):
-    """4 x 16 int32 -> 64 words in tile order."""
-    w = [0] * (ROWS * COLS)
-    for r in range(ROWS):
+def index(r, c, t):
+    return (c // t) * t * t + r * t + c % t
+
+
+def in_words(s, t):
+    """rows x 16 int32 -> words in tile order"""
+    w = [0] * (len(s) * COLS)
+    for r in range(len(s)):
         for c in range(COLS):
-            w[16 * (c // 4) + 4 * r + c % 4] = int(s[r][c]) & 0xFFFFFFFF
+            w[index(r, c, t)] = int(s[r][c]) & 0xFFFFFFFF
     return w
 
 
-def out_words(p):
-    """4 x 16 P (0..127) -> 16 words in A-tile order."""
-    w = [0] * (ROWS * COLS // 4)
-    for r in range(ROWS):
+def out_words(p, t):
+    """rows x 16 P (0..127) -> words in tile order, 4 bytes per word"""
+    w = [0] * (len(p) * COLS // 4)
+    for r in range(len(p)):
         for c in range(COLS):
-            w[4 * (c // 4) + r] |= int(p[r][c]) << (8 * (c % 4))
+            b = index(r, c, t)
+            w[b // 4] |= int(p[r][c]) << (8 * (b % 4))
     return w
 
 
@@ -94,15 +99,19 @@ def main():
         tests.append((m, sh, s))
     tests.append((2 ** 31 - 1, 1, np.full((ROWS, COLS), -2 ** 31) + np.arange(COLS)))   # extremes
 
-    with open(os.path.join(VEC_DIR, "tests.hex"), "w") as f:
-        f.write(f"{len(tests):08x}\n")
-        n_zero = 0
-        for m, sh, s in tests:
-            p = A.softmax_fixed(s, m, sh)
-            n_zero += int((p == 0).sum())
-            for v in [m, sh] + in_words(s) + out_words(p):
-                f.write(f"{v:08x}\n")
-    print(f"{len(tests)} tests ({n_zero} zero P values), wrote {os.path.relpath(ROM_SV)}")
+    # T = 4: the 4-row tests as they are; T = 16: every row on its own
+    rows16 = [(m, sh, s[r:r + 1]) for m, sh, s in tests for r in range(ROWS)]
+    n_zero = 0
+    for name, t, ts in (("tests.hex", 4, tests), ("tests_t16.hex", 16, rows16)):
+        with open(os.path.join(VEC_DIR, name), "w") as f:
+            f.write(f"{len(ts):08x}\n")
+            for m, sh, s in ts:
+                p = A.softmax_fixed(s, m, sh)
+                n_zero += int((p == 0).sum())
+                for v in [m, sh] + in_words(s, t) + out_words(p, t):
+                    f.write(f"{v:08x}\n")
+        print(f"{name}: {len(ts)} tests")
+    print(f"({n_zero} zero P values), wrote {os.path.relpath(ROM_SV)}")
 
 
 if __name__ == "__main__":

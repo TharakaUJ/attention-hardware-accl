@@ -1,6 +1,6 @@
 `timescale 1ps/1ps
 
-// Softmax unit: one tile row of S (ROWS x COLS int32) -> P (int8 0..127).
+// Softmax unit: ROWS rows of S (COLS int32 each) -> P (int8 0..127).
 //
 // Golden model: softmax_fixed() in model/attn_int8.py, per row:
 //   y = max(S) - S                                    (>= 0, < 2^32)
@@ -11,11 +11,13 @@
 // Sizes: e <= 2^15, sum <= COLS * 2^15, and sum >= 2^15 (the maximum gives e = 2^15),
 // so r < 2^16 and e * r < 2^31.
 //
-// Layouts (both are what the GEMM side uses, T = 4):
-//   input   the COLS/4 int32 tiles STORE writes, one after another:
-//           word 16 * (col / 4) + 4 * row + col % 4
-//   output  the COLS/4 int8 tiles LOAD_ACT reads, one after another:
-//           word 4 * (col / 4) + row, byte col % 4
+// Layouts: what the GEMM side uses for T x T tiles (STORE: int32 tiles, LOAD_ACT: int8
+// tiles), the tiles of the rows one after another:
+//   input   int32 word  (col / T) * T * T + row * T + col % T
+//   output  int8 byte   (col / T) * T * T + row * T + col % T   (4 bytes per word)
+// Two shapes fit in one contiguous piece of memory:
+//   ROWS == T   whole tile rows, COLS / T tiles (T = 4: 4 rows of 16)
+//   COLS == T   ROWS rows inside one tile       (T = 16: 1 row of 16)
 //
 // Interface (same handshake as the quantizer):
 //   - write_en / data_in fill the input buffer (from the unified memory interface).
@@ -30,6 +32,7 @@
 //   NORM  COLS cycles        P = (e * r + half) >> 24
 // = 7 * COLS + 31 cycles per row.
 module softmax #(
+    parameter int T         = 4,      // tile size of the GEMM
     parameter int ROWS      = 4,
     parameter int COLS      = 16,
     parameter int IN_WORDS  = ROWS * COLS,
@@ -48,11 +51,13 @@ module softmax #(
     output logic [OUT_WORDS-1:0][31:0] p_out
 );
     initial begin
-        if (ROWS != 4 || COLS % 4 != 0)
-            $fatal(1, "softmax: ROWS must be 4 (one tile row) and COLS a multiple of 4");
+        if (!(ROWS == T && COLS % T == 0) && !(COLS == T && ROWS <= T))
+            $fatal(1, "softmax: need ROWS == T (whole tile rows) or COLS == T (rows of one tile)");
+        if ((ROWS * COLS) % 4 != 0)
+            $fatal(1, "softmax: ROWS * COLS must fill whole 32-bit words");
     end
 
-    localparam int RW = $clog2(ROWS);
+    localparam int RW = (ROWS > 1) ? $clog2(ROWS) : 1;
     localparam int CW = $clog2(COLS);
     localparam int SW = CW + 16;                       // sum <= COLS * 2^15
     localparam logic [30:0] NUM = 31'd127 << 24;       // dividend of r
@@ -81,7 +86,7 @@ module softmax #(
     assign p_out = p_bytes;
 
     // element (row, col) of the input buffer
-    wire [31:0] in_index = 32'(16 * (int'(col) / 4) + 4 * int'(row) + int'(col) % 4);
+    wire [31:0] in_index = 32'((int'(col) / T) * T * T + int'(row) * T + int'(col) % T);
     wire signed [31:0] s_cur = s_buf[in_index];
 
     softmax_exp_rom u_rom (.clk, .addr(t[7:0]), .data(rom_data));
@@ -185,8 +190,7 @@ module softmax #(
                 end
 
                 S_NORM: begin
-                    // out word 4 * (col / 4) + row, byte col % 4
-                    p_bytes[4 * (4 * (int'(col) / 4) + int'(row)) + int'(col) % 4] <= p_cur;
+                    p_bytes[(int'(col) / T) * T * T + int'(row) * T + int'(col) % T] <= p_cur;
                     if (int'(col) == COLS - 1) begin
                         col <= '0;
                         if (int'(row) == ROWS - 1) state <= S_IDLE;

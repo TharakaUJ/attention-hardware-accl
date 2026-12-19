@@ -6,7 +6,7 @@ module tile_buffer #(
     parameter int BUS_WIDTH = 32,
     parameter int BUFFER_HEIGHT = 16,
     parameter int BUFFER_LENGTH = 16,
-    parameter bit TRANSPOSE = 0   // 1: each input word is a column of the stored tile (square only)
+    parameter bit TRANSPOSE = 0   // 1: store the transpose of the input tile (square only)
 )(
     input logic clk,
     input logic rst_n,
@@ -27,6 +27,11 @@ module tile_buffer #(
 
     localparam int PTR_WIDTH = (TOTAL_CYCLES <= 1) ? 1 : $clog2(TOTAL_CYCLES);
 
+    // The input is the tile row by row: word i holds row i / WPR, elements
+    // (i % WPR) * EPW + j for j = 0 .. EPW-1 (element j in bits [j*DATA_WIDTH +: DATA_WIDTH]).
+    localparam int EPW = BUS_WIDTH / DATA_WIDTH;        // elements per word
+    localparam int WPR = BUFFER_LENGTH / EPW;           // words per tile row
+
     logic [DATA_WIDTH-1:0] buffer [0:BUFFER_HEIGHT*BUFFER_LENGTH-1];
 
     logic [PTR_WIDTH-1:0] len_ptr;
@@ -44,8 +49,9 @@ module tile_buffer #(
                 word = data_in[i];   // single select first: Icarus rejects data_in[i][...]
                 if (write_en[i]) begin
                     for (int j = 0; j < BUS_WIDTH/DATA_WIDTH; j++) begin
-                        buffer[TRANSPOSE ? j * BUFFER_LENGTH + i
-                                         : i * (BUS_WIDTH/DATA_WIDTH) + j] <= word[j*DATA_WIDTH +: DATA_WIDTH];
+                        // element (row i / WPR, col (i % WPR) * EPW + j); TRANSPOSE swaps them
+                        buffer[TRANSPOSE ? ((i % WPR) * EPW + j) * BUFFER_LENGTH + i / WPR
+                                         : i * EPW + j] <= word[j*DATA_WIDTH +: DATA_WIDTH];
                     end
                 end
             end

@@ -1,11 +1,9 @@
 `timescale 1ns/1ps
 
-module tb_tile_buffer;
+module tb_tile_buffer #(parameter int HEIGHT = 4, parameter int LENGTH = 4);
 
     localparam int DATA_WIDTH     = 8;
     localparam int BUS_WIDTH      = 32;
-    localparam int HEIGHT         = 4;
-    localparam int LENGTH         = 4;
     localparam int TOTAL_CYCLES   = HEIGHT + LENGTH - 1;
 
     localparam int ELEMS_PER_WORD = BUS_WIDTH / DATA_WIDTH;

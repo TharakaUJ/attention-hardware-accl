@@ -21,3 +21,4 @@ int acc_gemm(const int8_t *a, const int8_t *b, int m, int k, int n,
 extern uint32_t acc_n_insts;   // instructions in the program (with HALT)
 extern uint32_t acc_n_blocks;  // 32-word blocks, chained with FETCH
 extern uint32_t acc_n_polls;   // STATUS reads until done
+extern uint32_t acc_cyc_pack, acc_cyc_build, acc_cyc_run, acc_cyc_unpack;   // clock cycles

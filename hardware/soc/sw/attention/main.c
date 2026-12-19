@@ -9,6 +9,7 @@
 
 #include "acc.h"
 #include "attn_data.h"
+#include "cycles.h"
 #include "softmax.h"
 
 // softmax.c hard-codes these; they must match the Python definition
@@ -49,10 +50,24 @@ static int check_i32(const char *name, const int32_t *got, const int32_t *exp, i
     return errors;
 }
 
+// One line of the timing table for the acc_gemm call that just finished
+static uint32_t total_cpu, total_acc;
+
 static void stats(const char *name)
 {
-    printf("%s: %lu instructions in %lu blocks, done after %lu polls\n", name,
-           (unsigned long)acc_n_insts, (unsigned long)acc_n_blocks, (unsigned long)acc_n_polls);
+    uint32_t cpu = acc_cyc_pack + acc_cyc_build + acc_cyc_unpack;
+    printf("%-8s %5lu insts %8lu %8lu %8lu %8lu   %8lu\n", name, (unsigned long)acc_n_insts,
+           (unsigned long)acc_cyc_pack, (unsigned long)acc_cyc_build, (unsigned long)acc_cyc_unpack,
+           (unsigned long)acc_cyc_run, (unsigned long)(cpu + acc_cyc_run));
+    total_cpu += cpu;
+    total_acc += acc_cyc_run;
+}
+
+// A step done only on the Nios
+static void cpu_stats(const char *name, uint32_t cyc)
+{
+    printf("%-8s %35s %8s   %8lu\n", name, "on the Nios", "", (unsigned long)cyc);
+    total_cpu += cyc;
 }
 
 int main(void)
@@ -64,6 +79,9 @@ int main(void)
         for (int j = 0; j < ATTN_D; j++) q[i][j] = k[i][j] = v[i][j] = o[i][j] = 0x55;
         for (int j = 0; j < ATTN_N; j++) { s[i][j] = 0x55555555; p[i][j] = 0x55; }
     }
+
+    printf("clock cycles (50 MHz)        pack    build   unpack accelerator   total\n");
+    uint32_t t_start = cycles(), t0;
 
     // Q, K, V = REQUANT(X W^T): A = X, B = W[out][in]
     if (acc_gemm(&attn_x[0][0], &attn_wq[0][0], ATTN_N, ATTN_D, ATTN_D,
@@ -81,14 +99,24 @@ int main(void)
     stats("S");
 
     // P = softmax(S) on the Nios
+    t0 = cycles();
     softmax_rows(&s[0][0], ATTN_N, ATTN_N, SM_MULT, SM_SHIFT, sm_exp_table, &p[0][0]);
+    cpu_stats("softmax", cycles() - t0);
 
     // O = REQUANT(P V): acc_gemm computes A . B^T, so B = V^T
+    t0 = cycles();
     for (int i = 0; i < ATTN_N; i++)
         for (int j = 0; j < ATTN_D; j++) vt[j][i] = v[i][j];
+    cpu_stats("V^T", cycles() - t0);
     if (acc_gemm(&p[0][0], &vt[0][0], ATTN_N, ATTN_N, ATTN_D,
                  ATTN_O_MULT, ATTN_O_SHIFT, &o[0][0], 0)) goto acc_fail;
     stats("O");
+    uint32_t t_total = cycles() - t_start;     // includes the printfs above
+
+    printf("sum: Nios %lu, accelerator %lu cycles = %lu us at 50 MHz "
+           "(wall clock with printf %lu us)\n",
+           (unsigned long)total_cpu, (unsigned long)total_acc,
+           (unsigned long)((total_cpu + total_acc) / 50), (unsigned long)(t_total / 50));
 
     int errors = 0;
     errors += check_i8("Q", &q[0][0], &attn_expected_q[0][0], ATTN_N, ATTN_D);

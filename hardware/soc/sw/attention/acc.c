@@ -10,6 +10,7 @@
 
 #include "system.h"
 #include "acc.h"
+#include "cycles.h"
 
 // ---------------- accelerator registers (hardware/rtl/axi/axi4_lite_slave.sv) ----------------
 #define ACC_REG(off)   (*(volatile uint32_t *)(ACC_BASE + (off)))
@@ -32,6 +33,7 @@ enum { OP_HALT, OP_LOAD_ACT, OP_LOAD_WGT, OP_GEMM, OP_STORE, OP_FETCH, OP_REQUAN
 #define MAX_BLOCKS  ((MAX_INSTS + BLOCK_INSTS - 1) / BLOCK_INSTS)
 
 uint32_t acc_n_insts, acc_n_blocks, acc_n_polls;
+uint32_t acc_cyc_pack, acc_cyc_build, acc_cyc_run, acc_cyc_unpack;
 
 // Buffers the accelerator reads and writes (it sees the RAM at the same addresses)
 static uint32_t prog[MAX_BLOCKS][BLOCK_WORDS];
@@ -155,8 +157,17 @@ int acc_gemm(const int8_t *a, const int8_t *b, int m, int k, int n,
         m > ACC_MAX_M || k > ACC_MAX_K || n > ACC_MAX_N || shift < 0 || shift > 62)
         return -1;
 
+    uint32_t t0 = cycles();
     pack(a, b, m, k, n);
-    if (run(build(m, k, n, out_i8 != 0, mult, shift)))
+    uint32_t t1 = cycles();
+    uint32_t first_len = build(m, k, n, out_i8 != 0, mult, shift);
+    uint32_t t2 = cycles();
+    int err = run(first_len);
+    uint32_t t3 = cycles();
+    acc_cyc_pack  = t1 - t0;
+    acc_cyc_build = t2 - t1;
+    acc_cyc_run   = t3 - t2;
+    if (err)
         return -1;
 
     // unpack: output tile (i, j) word r = row r (int8 bytes), or 16 int32 words row by row
@@ -170,5 +181,6 @@ int acc_gemm(const int8_t *a, const int8_t *b, int m, int k, int n,
                     else        out_i32[idx] = (int32_t)t[T * r + c];
                 }
         }
+    acc_cyc_unpack = cycles() - t3;
     return 0;
 }

@@ -8,6 +8,8 @@
 #   fpga_resources.txt  Quartus fit summary + the accelerator's modules
 #   fpga_timing.txt     Fmax and setup / hold slack (slow 85 C corner)
 #   board_demo.txt      only with "board": make demo on the DE2-115 (needs the USB-Blaster)
+#   mnist_demo.txt      only with "board": make demo APP=mnist, 20 handwritten digits (~3 min)
+#   mnist_accuracy.txt  the whole model on the 10,000 MNIST test images (model/vit_mnist.py)
 #
 # The FPGA reports read hardware/build/soc/output_files, so run "make sof" first.
 set -u
@@ -23,6 +25,9 @@ stamp() { echo "# generated $(date '+%Y-%m-%d %H:%M') by hardware/scripts/report
 echo "accuracy ..."
 { stamp; echo "int8 attention (model/attn_int8.py) against the float64 golden, 5 trained cases"; echo
   (cd "$ROOT/model" && python3 attn_int8.py); } > "$OUT/accuracy.txt"
+
+{ stamp; echo "tiny ViT on MNIST, attention in float and as the accelerator computes it"; echo
+  (cd "$ROOT/model" && python3 vit_mnist.py); } > "$OUT/mnist_accuracy.txt"
 
 # ---------------- simulation ----------------
 echo "simulation (all testbenches, two simulators) ..."
@@ -64,6 +69,9 @@ if [ "${1:-}" = board ]; then
     echo "board demo (programs the FPGA) ..."
     { stamp; make -C "$HW/soc" demo 2>&1 | sed -n '/attention accelerator demo/,$p' | grep -v '^make'; } \
         > "$OUT/board_demo.txt"
+    echo "board MNIST demo (about 3 minutes) ..."
+    { stamp; make -C "$HW/soc" demo APP=mnist DEMO_SECS=200 2>&1 |
+          sed -n '/handwritten digits/,$p' | grep -v '^make'; } > "$OUT/mnist_demo.txt"
 fi
 
 echo "reports written to $OUT"

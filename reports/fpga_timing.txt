@@ -1,4 +1,4 @@
-# generated 2026-12-19 17:09 by hardware/scripts/reports.sh
+# generated 2026-12-19 17:39 by hardware/scripts/reports.sh
 
 ; Slow 1200mV 85C Model Fmax Summary                        ;
 +------------+-----------------+---------------------+------+

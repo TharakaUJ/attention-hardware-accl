@@ -1,0 +1,345 @@
+# generated 2026-12-19 17:40 by hardware/scripts/reports.sh
+
+handwritten digits: tiny ViT on the Nios V, attention on the accelerator
+
+image 0, label 7
+                                
+                                
+                                
+          .+++..                
+          +##############+      
+                . ....+##+      
+                     +##+       
+                    +##.        
+                   +##.         
+                  +##.          
+                .##+.           
+               +##+             
+              +###.             
+              +++               
+  FPGA says 7 - correct   (Python says 7; 7554 ms, of which accelerator 1112 us)
+
+image 1, label 2
+                                
+              ++++++.           
+            +########+          
+           +##+.  +##+          
+            .    +###.          
+                +###.           
+               ###+             
+             .###+              
+            +###+               
+            ###.         .++++  
+            ##################+ 
+             +++++++++++.       
+                                
+                                
+  FPGA says 2 - correct   (Python says 2; 7554 ms, of which accelerator 1104 us)
+
+image 2, label 1
+                                
+                                
+                    +#+         
+                   .##          
+                   +#.          
+                  +##           
+                 .##.           
+                 +#+            
+                +##             
+                ##+             
+               +##.             
+               ##+              
+                                
+                                
+  FPGA says 1 - correct   (Python says 1; 7507 ms, of which accelerator 1121 us)
+
+image 3, label 0
+                                
+                                
+                .###+           
+              ++####++.         
+             +##########        
+           .+#####+..+###+      
+           .###+      +###.     
+           +##        +###+     
+           ###      +####+      
+           ###..+++#####+       
+           +##########++        
+            .+######+           
+                                
+                                
+  FPGA says 0 - correct   (Python says 0; 7705 ms, of which accelerator 1112 us)
+
+image 4, label 4
+                                
+                                
+              .+       .        
+              ##       +#       
+            .##+       ##.      
+           .##.       +##       
+           ##+       +##.       
+          .##        ##+        
+           +###########+        
+             .....  +##.        
+                    +##         
+                    ###         
+                    +.          
+                                
+  FPGA says 4 - correct   (Python says 4; 7706 ms, of which accelerator 1112 us)
+
+image 5, label 1
+                                
+                                
+                    .++         
+                   .###         
+                  .###.         
+                  ###+          
+                 +###           
+                .###            
+                +##+            
+               +###             
+               +##              
+               ###              
+                ++              
+                                
+  FPGA says 1 - correct   (Python says 1; 7551 ms, of which accelerator 1104 us)
+
+image 6, label 4
+                                
+                                
+              ++.         .     
+            +##+        +##.    
+           +##        .+#+      
+          ###        +##+       
+          +############+        
+            .++++++.##+         
+                  .##+          
+                  ##+           
+                 ###            
+                 #####+         
+                 .++            
+                                
+  FPGA says 4 - correct   (Python says 4; 7641 ms, of which accelerator 1112 us)
+
+image 7, label 9
+                                
+                                
+                                
+              .+##              
+             +#####++           
+            +##++####+          
+            +#+   ####          
+            +##+###+##+         
+             .###+  +##+        
+                     .##+       
+                      .##+      
+                        +#+     
+                         +#+    
+                                
+  FPGA says 9 - correct   (Python says 9; 7653 ms, of which accelerator 1104 us)
+
+image 8, label 5
+                                
+                                
+                   .++++++##+   
+                .############   
+            +#+ .+++++.         
+          +##+                  
+         +##                    
+         ####++.+....           
+         +#############+        
+             ..#########        
+               .#######+        
+                 +##++          
+                                
+                                
+  FPGA says 5 - correct   (Python says 5; 7650 ms, of which accelerator 1104 us)
+
+image 9, label 9
+                                
+                                
+                                
+                 ..+++..        
+             .++##########+     
+           +####++   #.+###.    
+          +###+++++++#####+     
+           ++###########+       
+                 +####.         
+               .####+           
+               ####.            
+             .###+              
+             ###+               
+             +++                
+  FPGA says 9 - correct   (Python says 9; 7752 ms, of which accelerator 1112 us)
+
+image 10, label 0
+                                
+                                
+              +#++#####+.       
+            .####+++++###+      
+            +##+       +##+     
+           .##+         +##     
+           ##+          +##     
+           ##           +##     
+          +##          .##+     
+          +##         +##+      
+           ##+++++++####.       
+           .+########++         
+                                
+                                
+  FPGA says 0 - correct   (Python says 0; 7600 ms, of which accelerator 1112 us)
+
+image 11, label 6
+                                
+               +++              
+             +###+              
+             +#+                
+            +##       ....      
+            ##.   .+#######.    
+           +#+  +###++   ##+    
+           ##+ +##+      +#     
+           ##+ +##+     +#+     
+           ##+   +#+.+###+      
+            +#########+.        
+              ++++++.           
+                                
+                                
+  FPGA says 6 - correct   (Python says 6; 7730 ms, of which accelerator 1112 us)
+
+image 12, label 9
+                                
+                                
+                                
+                .+++++. .       
+              .#######+##+      
+             +##+.   .##+       
+            ###.    +##+        
+            ###++++####         
+             +####++##.         
+                  .##+          
+                 .##+           
+                 +##.           
+                 ##+            
+                 .+.            
+  FPGA says 9 - correct   (Python says 9; 7715 ms, of which accelerator 1112 us)
+
+image 13, label 0
+                                
+                                
+                 .+++++         
+              +#########        
+            .+###++ +###+       
+            +###+     +###      
+           .###+       +##      
+           +##.        +##+     
+           ###         +##+     
+           +##+        ##+      
+            +##+     .##+       
+             .+##+++###+        
+                .++++.          
+                                
+  FPGA says 0 - correct   (Python says 0; 7656 ms, of which accelerator 1104 us)
+
+image 14, label 1
+                                
+                                
+                 ###.           
+                 ###+           
+                 ###+           
+                 ###+           
+                 ###+           
+                 ###            
+                 ###            
+                 ###+           
+                +###+           
+               +##+.            
+                                
+                                
+  FPGA says 1 - correct   (Python says 1; 7551 ms, of which accelerator 1120 us)
+
+image 15, label 5
+                                
+                                
+            ++++######++.       
+            ###+++.             
+             ##.                
+             ######+.           
+           .##++++++###+.       
+                      ++#+.     
+                        .+##    
+                         .##    
+           .#+       ++++##.    
+           .###########++       
+                                
+                                
+  FPGA says 5 - correct   (Python says 5; 7514 ms, of which accelerator 1112 us)
+
+image 16, label 9
+                                
+                                
+                                
+              +######.          
+            +##+.   ++.#+       
+           +##       .###       
+           ##+       ###+       
+           ##+     +###+        
+            ###########         
+              ...  +##.         
+                   ###          
+                  +##+          
+                  ###           
+                                
+  FPGA says 9 - correct   (Python says 9; 7739 ms, of which accelerator 1112 us)
+
+image 17, label 7
+                                
+                                
+                                
+        .++++++++ ..            
+        +##############++       
+                 .++++###+      
+                      +##+      
+                     +###       
+                    +###.       
+                  .###+         
+                 ####.          
+               .###+            
+              .###+             
+              .++               
+  FPGA says 7 - correct   (Python says 7; 7569 ms, of which accelerator 1108 us)
+
+image 18, label 3
+                                
+                                
+          ++##++                
+         +########+             
+         ##+   .+###+           
+         ##. .+..+###+          
+         +#..##########+.       
+             .++++++++####+.    
+            .+#.       .+###.   
+            .###+        +###   
+              +###+++++#####+   
+                .+++####+++     
+                                
+                                
+  FPGA says 3 - correct   (Python says 3; 7620 ms, of which accelerator 1112 us)
+
+image 19, label 4
+                                
+                                
+                      +.        
+                     .#+        
+             +#+     +#+        
+             ##.     ##         
+            +#+     +#+         
+            ###########.        
+            +++     ##++        
+                   +#+          
+                   +#+          
+                   ##+          
+                   ++           
+                                
+  FPGA says 4 - correct   (Python says 4; 7621 ms, of which accelerator 1106 us)
+
+20 of 20 digits correct; same as the Python model for 20 of 20

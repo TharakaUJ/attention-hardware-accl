@@ -1,4 +1,4 @@
-# generated 2026-12-19 17:08 by hardware/scripts/reports.sh
+# generated 2026-12-19 17:38 by hardware/scripts/reports.sh
 
 testbench                  simulator  result
 accelerator                iverilog   PASS

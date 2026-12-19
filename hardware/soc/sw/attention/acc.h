@@ -1,8 +1,10 @@
 // Driver for the GEMM accelerator.
 //
-// The accelerator computes on 4x4 tiles. A matrix in memory is a grid of tiles:
-//   int8 tile  = 4 words, word r = row r, element c in bits [8c +: 8]  (LOAD_*, STORE_Q)
-//   int32 tile = 16 words, row by row                                  (STORE)
+// The accelerator computes on T x T tiles (T = ACC_T). A matrix in memory is a grid of
+// tiles, each row-major:
+//   int8 tile  = T*T bytes = ACC_TW words, element (r, c) at byte r*T + c  (LOAD_*, STORE_Q)
+//                (byte b of a word is bits [8b +: 8]: little-endian, as on the Nios V)
+//   int32 tile = T*T words, element (r, c) at word r*T + c                (STORE)
 // An acc_tiles_t says where tile (r, c) is:  base + r * row_step + c * col_step  (in words).
 // Swapping row_step and col_step gives the tiles of the transposed grid.
 //
@@ -11,7 +13,9 @@
 #pragma once
 #include <stdint.h>
 
-#define ACC_T            4                          // tile size (systolic array 4 x 4)
+#define ACC_T            16                         // tile size (systolic array 16 x 16)
+#define ACC_TW           (ACC_T * ACC_T / 4)        // words per int8 tile
+#define ACC_TW32         (ACC_T * ACC_T)            // words per int32 tile
 #define ACC_BLOCK_WORDS  32                         // instruction buffer: 16 instructions
 #define ACC_BLOCK_INSTS  (ACC_BLOCK_WORDS / 2 - 1)  // + 1 FETCH of the next block
 
@@ -46,17 +50,20 @@ void acc_unpack_i32(acc_tiles_t t, int m, int n, int32_t *out);
 int acc_build_gemm(acc_prog_t *prog, acc_tiles_t a, acc_tiles_t b, acc_tiles_t out,
                    int mt, int kt, int nt, int requant, uint32_t mult, int shift);
 
-// Softmax unit (LOAD_SM / SOFTMAX / STORE_P): one tile row of S at a time, rows of
-// ACC_SM_COLS values (the hardware parameter SM_COLS).
+// Softmax unit (LOAD_SM / SOFTMAX / STORE_P), rows of ACC_SM_COLS values (the hardware
+// parameter SM_COLS). Rows per SOFTMAX, as in accelerator.sv: one when a row fits in one
+// tile (its words are then contiguous), else a whole tile row.
 #define ACC_SM_COLS  16
-#define ACC_SM_BLOCKS(tile_rows)  ((3 * (tile_rows) + 1 + ACC_BLOCK_INSTS - 1) / ACC_BLOCK_INSTS)
+#define ACC_SM_ROWS  (ACC_SM_COLS == ACC_T ? 1 : ACC_T)
+#define ACC_SM_BLOCKS(rows)  ((3 * (rows) / ACC_SM_ROWS + 1 + ACC_BLOCK_INSTS - 1) / ACC_BLOCK_INSTS)
 
-// Write the program for P = softmax(S), row by row (softmax_fixed in attn_int8.py):
-//   s  tile_rows x ACC_SM_COLS/4 int32 tiles; the tiles of a tile row must follow each
-//      other (col_step 16), as LOAD_SM reads them in one piece
-//   p  the same grid of int8 tiles (col_step 4), written by STORE_P
+// Write the program for P = softmax(S) (softmax_fixed in attn_int8.py):
+//   s     rows x ACC_SM_COLS int32 values, as int32 tiles; if a row spans several tiles,
+//         the tiles of a tile row must follow each other (col_step ACC_TW32)
+//   p     the same grid of int8 tiles (col_step ACC_TW if several), written by STORE_P
+//   rows  a multiple of ACC_SM_ROWS
 // Returns 0, or -1 if the layout does not fit the unit or the program does not fit.
-int acc_build_softmax(acc_prog_t *prog, acc_tiles_t s, acc_tiles_t p, int tile_rows,
+int acc_build_softmax(acc_prog_t *prog, acc_tiles_t s, acc_tiles_t p, int rows,
                       uint32_t mult, int shift);
 
 // Run a built program and wait. Returns 0, or -1 on accelerator error or timeout.

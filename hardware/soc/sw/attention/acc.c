@@ -1,5 +1,6 @@
 // Driver for the GEMM accelerator, see acc.h.
 #include <stdint.h>
+#include <string.h>
 
 #include "system.h"
 #include "acc.h"
@@ -35,24 +36,17 @@ static uint32_t *tile(acc_tiles_t t, int r, int c)
 static inline void barrier(void) { __asm__ volatile("fence" ::: "memory"); }
 
 // ---------------- pack / unpack ----------------
-static uint32_t pack4(int8_t e0, int8_t e1, int8_t e2, int8_t e3)
-{
-    return (uint32_t)(uint8_t)e0 | (uint32_t)(uint8_t)e1 << 8 |
-           (uint32_t)(uint8_t)e2 << 16 | (uint32_t)(uint8_t)e3 << 24;
-}
-
-// The GEMM computes C[r][c] = sum_k At[r][k] * Bt[k][c]. For out = A . B^T:
-//   A tile (i, kb):  At[r][k] = a[4i + r][4kb + k]         (a block of A as it is)
-//   B tile (j, kb):  Bt[k][c] = b[4j + c][4kb + k]         (a block of B, transposed)
+// An int8 tile is T*T bytes, element (r, c) at byte r*T + c, so a tile row is T bytes.
+// For out = A . B^T the GEMM computes C[r][c] = sum_k At[r][k] * Bt[k][c]:
+//   A tile (i, kb):  At[r][k] = a[T i + r][T kb + k]        (a block of A as it is)
+//   B tile (j, kb):  Bt[k][c] = b[T j + c][T kb + k]        (a block of B, transposed)
 void acc_pack_a(const int8_t *a, int m, int k, acc_tiles_t t)
 {
     for (int i = 0; i < m / T; i++)
         for (int kb = 0; kb < k / T; kb++) {
-            uint32_t *w = tile(t, i, kb);
-            for (int r = 0; r < T; r++) {
-                const int8_t *row = &a[(T * i + r) * k + T * kb];
-                w[r] = pack4(row[0], row[1], row[2], row[3]);
-            }
+            int8_t *w = (int8_t *)tile(t, i, kb);
+            for (int r = 0; r < T; r++)
+                memcpy(&w[r * T], &a[(T * i + r) * k + T * kb], T);
         }
 }
 
@@ -60,10 +54,11 @@ void acc_pack_b(const int8_t *b, int n, int k, acc_tiles_t t)
 {
     for (int j = 0; j < n / T; j++)
         for (int kb = 0; kb < k / T; kb++) {
-            uint32_t *w = tile(t, j, kb);
-            for (int r = 0; r < T; r++) {
-                const int8_t *col = &b[T * j * k + T * kb + r];     // b[4j + c][4kb + r]
-                w[r] = pack4(col[0], col[k], col[2 * k], col[3 * k]);
+            int8_t *w = (int8_t *)tile(t, j, kb);
+            for (int c = 0; c < T; c++) {
+                const int8_t *row = &b[(T * j + c) * k + T * kb];   // b[T j + c][T kb + kk]
+                for (int kk = 0; kk < T; kk++)
+                    w[kk * T + c] = row[kk];
             }
         }
 }
@@ -72,10 +67,9 @@ void acc_unpack_i8(acc_tiles_t t, int m, int n, int8_t *out)
 {
     for (int i = 0; i < m / T; i++)
         for (int j = 0; j < n / T; j++) {
-            const uint32_t *w = tile(t, i, j);
+            const int8_t *w = (const int8_t *)tile(t, i, j);
             for (int r = 0; r < T; r++)
-                for (int c = 0; c < T; c++)
-                    out[(T * i + r) * n + T * j + c] = (int8_t)(w[r] >> (8 * c));
+                memcpy(&out[(T * i + r) * n + T * j], &w[r * T], T);
         }
 }
 
@@ -83,10 +77,9 @@ void acc_unpack_i32(acc_tiles_t t, int m, int n, int32_t *out)
 {
     for (int i = 0; i < m / T; i++)
         for (int j = 0; j < n / T; j++) {
-            const uint32_t *w = tile(t, i, j);
+            const int32_t *w = (const int32_t *)tile(t, i, j);
             for (int r = 0; r < T; r++)
-                for (int c = 0; c < T; c++)
-                    out[(T * i + r) * n + T * j + c] = (int32_t)w[T * r + c];
+                memcpy(&out[(T * i + r) * n + T * j], &w[r * T], T * sizeof(int32_t));
         }
 }
 
@@ -158,17 +151,22 @@ int acc_build_gemm(acc_prog_t *prog, acc_tiles_t a, acc_tiles_t b, acc_tiles_t o
     return end_program();
 }
 
-int acc_build_softmax(acc_prog_t *prog, acc_tiles_t s, acc_tiles_t p, int tile_rows,
+int acc_build_softmax(acc_prog_t *prog, acc_tiles_t s, acc_tiles_t p, int rows,
                       uint32_t mult, int shift)
 {
-    if (s.col_step != T * T || p.col_step != T || shift < 0 || shift > 62 ||
-        prog->max_blocks == 0)
+    // a row spanning several tiles is read / written in one piece: those tiles must follow
+    int several = ACC_SM_COLS > T;
+    if ((several && (s.col_step != ACC_TW32 || p.col_step != ACC_TW)) ||
+        rows % ACC_SM_ROWS || shift < 0 || shift > 62 || prog->max_blocks == 0)
         return -1;
     begin_program(prog);
-    for (int i = 0; i < tile_rows; i++) {
-        emit(OP_LOAD_SM, 0, 0, addr(tile(s, i, 0)));     // ACC_SM_COLS/4 int32 tiles
+    for (int r = 0; r < rows; r += ACC_SM_ROWS) {
+        // first row r: tile row r / T, row r % T inside it (0 when ACC_SM_ROWS == T)
+        uint32_t *in  = tile(s, r / T, 0) + (r % T) * T;        // T int32 words per row
+        uint32_t *out = tile(p, r / T, 0) + (r % T) * T / 4;    // T bytes per row
+        emit(OP_LOAD_SM, 0, 0, addr(in));
         emit(OP_SOFTMAX, 0, (uint32_t)shift, mult);
-        emit(OP_STORE_P, 0, 0, addr(tile(p, i, 0)));     // ACC_SM_COLS/4 int8 tiles
+        emit(OP_STORE_P, 0, 0, addr(out));
     }
     return end_program();
 }

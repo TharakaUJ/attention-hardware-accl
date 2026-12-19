@@ -21,8 +21,8 @@ _Static_assert(SOFTMAX_EXP_FRAC == SM_EXP_FRAC && SOFTMAX_RECIP_SHIFT == SM_RECI
 #define N   ATTN_N                    // 16 tokens
 #define D   ATTN_D                    // 64 features
 _Static_assert(N == ACC_SM_COLS, "the softmax unit is built for rows of ACC_SM_COLS");
-#define NT  (N / ACC_T)               // 4 tiles
-#define DT  (D / ACC_T)               // 16 tiles
+#define NT  (N / ACC_T)               // tiles along N
+#define DT  (D / ACC_T)               // tiles along D
 
 // Results, row-major (both runs write them, then they are checked)
 static int8_t  q[N][D], k[N][D], v[N][D];
@@ -100,33 +100,35 @@ static void attention_sw(void)
 
 // ---------------- accelerator run ----------------
 // Every matrix stays in tile form between stages. Grids of int8 tiles (4 words each):
-static uint32_t wq_b[DT * DT][4], wk_a[DT * DT][4], wv_b[DT * DT][4];   // packed once
-static uint32_t x_a[NT * DT][4], x_b[NT * DT][4];                       // X as A and as B
-static uint32_t q_t[NT * DT][4];      // Q   4 x 16 tiles
-static uint32_t kt_t[DT * NT][4];     // K^T 16 x 4 tiles
-static uint32_t v_t[NT * DT][4];      // V   4 x 16 tiles
-static uint32_t s_t[NT * NT][16];     // S   4 x 4 int32 tiles (16 words)
-static uint32_t p_a[NT * NT][4];      // P   4 x 4 tiles
-static uint32_t o_t[NT * DT][4];      // O   4 x 16 tiles
+#define TW    ACC_TW                  // words per int8 tile
+#define TW32  ACC_TW32                // words per int32 tile
+static uint32_t wq_b[DT * DT][TW], wk_a[DT * DT][TW], wv_b[DT * DT][TW];   // packed once
+static uint32_t x_a[NT * DT][TW], x_b[NT * DT][TW];                        // X as A and as B
+static uint32_t q_t[NT * DT][TW];     // Q   NT x DT tiles
+static uint32_t kt_t[DT * NT][TW];    // K^T DT x NT tiles
+static uint32_t v_t[NT * DT][TW];     // V   NT x DT tiles
+static uint32_t s_t[NT * NT][TW32];   // S   NT x NT int32 tiles
+static uint32_t p_a[NT * NT][TW];     // P   NT x NT tiles
+static uint32_t o_t[NT * DT][TW];     // O   NT x DT tiles
 
 // tile (r, c) at base + r * row_step + c * col_step words
 #define VIEW(buf, row_step, col_step)  ((acc_tiles_t){ &(buf)[0][0], (row_step), (col_step) })
-#define X_A   VIEW(x_a,  DT * 4, 4)
-#define X_B   VIEW(x_b,  DT * 4, 4)
-#define WQ_B  VIEW(wq_b, DT * 4, 4)
-#define WK_A  VIEW(wk_a, DT * 4, 4)
-#define WV_B  VIEW(wv_b, DT * 4, 4)
-#define Q_T   VIEW(q_t,  DT * 4, 4)
-#define KT_T  VIEW(kt_t, NT * 4, 4)
-#define V_T   VIEW(v_t,  DT * 4, 4)
-#define S_T   VIEW(s_t,  NT * 16, 16)
-#define P_A   VIEW(p_a,  NT * 4, 4)
-#define O_T   VIEW(o_t,  DT * 4, 4)
+#define X_A   VIEW(x_a,  DT * TW, TW)
+#define X_B   VIEW(x_b,  DT * TW, TW)
+#define WQ_B  VIEW(wq_b, DT * TW, TW)
+#define WK_A  VIEW(wk_a, DT * TW, TW)
+#define WV_B  VIEW(wv_b, DT * TW, TW)
+#define Q_T   VIEW(q_t,  DT * TW, TW)
+#define KT_T  VIEW(kt_t, NT * TW, TW)
+#define V_T   VIEW(v_t,  DT * TW, TW)
+#define S_T   VIEW(s_t,  NT * TW32, TW32)
+#define P_A   VIEW(p_a,  NT * TW, TW)
+#define O_T   VIEW(o_t,  DT * TW, TW)
 // The same tiles read as the transposed grid (steps swapped):
 //   B of S = Q K^T is K:   B tile (j, kb) = K^T tile (kb, j)
 //   B of O = P V   is V^T: B tile (j, kb) = V tile (kb, j)
-#define K_AS_B  VIEW(kt_t, 4, NT * 4)
-#define V_AS_B  VIEW(v_t,  4, DT * 4)
+#define K_AS_B  VIEW(kt_t, TW, NT * TW)
+#define V_AS_B  VIEW(v_t,  TW, DT * TW)
 
 #define PROG(name, mt, kt, nt) \
     static uint32_t name##_blocks[ACC_GEMM_BLOCKS(mt, kt, nt)][ACC_BLOCK_WORDS]; \
@@ -136,8 +138,8 @@ PROG(prog_kt, DT, DT, NT);            // K^T = Wk X^T
 PROG(prog_v,  NT, DT, DT);            // V   = X Wv^T
 PROG(prog_s,  NT, DT, NT);            // S   = Q K^T
 PROG(prog_o,  NT, NT, DT);            // O   = P V
-static uint32_t prog_p_blocks[ACC_SM_BLOCKS(NT)][ACC_BLOCK_WORDS];
-static acc_prog_t prog_p = { prog_p_blocks, ACC_SM_BLOCKS(NT), 0, 0, 0 };   // P = softmax(S)
+static uint32_t prog_p_blocks[ACC_SM_BLOCKS(N)][ACC_BLOCK_WORDS];
+static acc_prog_t prog_p = { prog_p_blocks, ACC_SM_BLOCKS(N), 0, 0, 0 };    // P = softmax(S)
 
 // Once: pack the weights, build the six programs
 static int setup(void)
@@ -152,7 +154,7 @@ static int setup(void)
     err |= acc_build_gemm(&prog_kt, WK_A, X_B,    KT_T, DT, DT, NT, 1, ATTN_K_MULT, ATTN_K_SHIFT);
     err |= acc_build_gemm(&prog_v,  X_A,  WV_B,   V_T,  NT, DT, DT, 1, ATTN_V_MULT, ATTN_V_SHIFT);
     err |= acc_build_gemm(&prog_s,  Q_T,  K_AS_B, S_T,  NT, DT, NT, 0, 0, 0);
-    err |= acc_build_softmax(&prog_p, S_T, P_A, NT, SM_MULT, SM_SHIFT);
+    err |= acc_build_softmax(&prog_p, S_T, P_A, N, SM_MULT, SM_SHIFT);
     err |= acc_build_gemm(&prog_o,  P_A,  V_AS_B, O_T,  NT, NT, DT, 1, ATTN_O_MULT, ATTN_O_SHIFT);
     uint32_t t2 = cycles();
 

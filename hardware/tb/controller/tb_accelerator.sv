@@ -27,7 +27,7 @@ module tb_accelerator;
     logic M_AWVALID, M_AWREADY, M_WLAST, M_WVALID, M_WREADY, M_BVALID, M_BREADY;
     logic M_ARVALID, M_ARREADY, M_RLAST, M_RVALID, M_RREADY;
 
-    // QL = 2 lanes: a slower quantizer (9 cycles) than the default, so that the controller's
+    // QL = 2 lanes: a slower quantizer (10 cycles) than the default, so that the controller's
     // wait for it is exercised (the quantizer itself is verified for 1/4/16 lanes in tb_quantizer)
     localparam int QL = 2;
     accelerator #(.INST_BUFFER_SIZE(ISZ), .MAX_BURST(MB), .QUANT_LANES(QL)) dut (.*);

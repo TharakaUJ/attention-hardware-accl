@@ -22,10 +22,14 @@
 //     overwrites it. It is registered, so later changes on acc_in do not affect it.
 //   - q_out packing matches an activation tile: row r is word r, element c in bits
 //     [8c +: 8], so a quantized tile can be reloaded with LOAD_ACT unchanged.
-//   - busy is high for ARRAY_SIZE*ARRAY_SIZE/LANES + 1 cycles.
+//   - busy is high for ARRAY_SIZE*ARRAY_SIZE/LANES + 2 cycles.
 //
-// Datapath: LANES elements per cycle, two register stages (multiply, then
-// round/shift/offset/clamp).
+// Datapath: LANES elements per cycle, three register stages:
+//   stage 0  multiply                      acc * multiplier          -> prod_r
+//   stage 1  round and shift               (prod + half) >>> shift   -> shr_r
+//   stage 2  add zero point and clamp                                -> q_bytes
+// Rounding/shifting and offset/clamping were one stage before; together they were too slow
+// for 50 MHz on Cyclone IV (64-bit add + 64-bit variable shift + add + compare).
 //
 // Hooks for later versions (not implemented): per-column int32 bias add in front of
 // the multiplier stage; per-channel multiplier/shift selected by the element column.
@@ -55,16 +59,21 @@ module quantizer #(
             $fatal(1, "quantizer: LANES must be >= 1 and divide NUM_ELEMS");
     end
 
-    function automatic logic [7:0] finish(input logic signed [63:0] prod,
-                                          input logic [5:0] sh,
-                                          input logic [7:0] zp,
-                                          input logic rl);
+    // stage 1: round half up, arithmetic shift
+    function automatic logic signed [63:0] round_shift(input logic signed [63:0] prod,
+                                                       input logic [5:0] sh);
+        if (sh == 6'd0) return prod;
+        return (prod + (64'sd1 <<< (sh - 6'd1))) >>> sh;
+    endfunction
+
+    // stage 2: add zero point, clamp to [lo, 127]
+    function automatic logic [7:0] offset_clamp(input logic signed [63:0] rnd,
+                                                input logic [7:0] zp,
+                                                input logic rl);
         /* verilator lint_off UNUSEDSIGNAL */
-        logic signed [63:0] rnd, r, zp64, lo, hi, c;   // only c[7:0] is returned
+        logic signed [63:0] r, zp64, lo, hi, c;   // only c[7:0] is returned
         /* verilator lint_on UNUSEDSIGNAL */
         zp64 = 64'($signed(zp));
-        if (sh == 6'd0) rnd = prod;
-        else            rnd = (prod + (64'sd1 <<< (sh - 6'd1))) >>> sh;
         r  = rnd + zp64;
         lo = rl ? zp64 : -64'sd128;
         hi = 64'sd127;
@@ -73,9 +82,10 @@ module quantizer #(
     endfunction
 
     logic [CW-1:0] cnt;                         // next group to issue
-    logic          valid0;                      // product registers hold a group
-    logic [CW-1:0] idx0;                        // which group
-    logic signed [LANES-1:0][63:0] prod_r;
+    logic          valid0, valid1;              // stage 0 / stage 1 registers hold a group
+    logic [CW-1:0] idx0, idx1;                  // which group
+    logic signed [LANES-1:0][63:0] prod_r;      // stage 0 result
+    logic signed [LANES-1:0][63:0] shr_r;       // stage 1 result
     logic [NUM_ELEMS-1:0][7:0]     q_bytes;
 
     assign q_out = q_bytes;
@@ -85,11 +95,15 @@ module quantizer #(
             busy    <= 1'b0;
             cnt     <= '0;
             valid0  <= 1'b0;
+            valid1  <= 1'b0;
             idx0    <= '0;
+            idx1    <= '0;
             prod_r  <= '0;
+            shr_r   <= '0;
             q_bytes <= '0;
         end else begin
             valid0 <= 1'b0;
+            valid1 <= 1'b0;
             if (!busy) begin
                 if (start) begin
                     busy <= 1'b1;
@@ -104,11 +118,18 @@ module quantizer #(
                     valid0 <= 1'b1;
                     cnt    <= cnt + CW'(1);
                 end
-                // stage 1: round, shift, offset, clamp
+                // stage 1: round and shift
                 if (valid0) begin
                     for (int l = 0; l < LANES; l++)
-                        q_bytes[int'(idx0) * LANES + l] <= finish(prod_r[l], shift, zero_point, relu);
-                    if (int'(idx0) == GROUPS - 1) busy <= 1'b0;
+                        shr_r[l] <= round_shift(prod_r[l], shift);
+                    idx1   <= idx0;
+                    valid1 <= 1'b1;
+                end
+                // stage 2: zero point and clamp
+                if (valid1) begin
+                    for (int l = 0; l < LANES; l++)
+                        q_bytes[int'(idx1) * LANES + l] <= offset_clamp(shr_r[l], zero_point, relu);
+                    if (int'(idx1) == GROUPS - 1) busy <= 1'b0;
                 end
             end
         end

@@ -6,7 +6,8 @@ module tb_accelerator;
     localparam int MB = 4, MEM = 4096, ISZ = 16;     // ISZ words = 8 instructions
 
     localparam logic [3:0] OP_HALT = 0, OP_LOAD_ACT = 1, OP_LOAD_WGT = 2,
-                           OP_GEMM = 3, OP_STORE = 4, OP_FETCH = 5;
+                           OP_GEMM = 3, OP_STORE = 4, OP_FETCH = 5,
+                           OP_REQUANT = 6, OP_STORE_Q = 7;
 
     logic ACLK = 0, ARESETN = 0;
     always #5 ACLK = ~ACLK;
@@ -26,7 +27,10 @@ module tb_accelerator;
     logic M_AWVALID, M_AWREADY, M_WLAST, M_WVALID, M_WREADY, M_BVALID, M_BREADY;
     logic M_ARVALID, M_ARREADY, M_RLAST, M_RVALID, M_RREADY;
 
-    accelerator #(.INST_BUFFER_SIZE(ISZ), .MAX_BURST(MB)) dut (.*);
+    // QL = 2 lanes: a slower quantizer (9 cycles) than the default, so that the controller's
+    // wait for it is exercised (the quantizer itself is verified for 1/4/16 lanes in tb_quantizer)
+    localparam int QL = 2;
+    accelerator #(.INST_BUFFER_SIZE(ISZ), .MAX_BURST(MB), .QUANT_LANES(QL)) dut (.*);
 
     int errors = 0;
     task automatic check(string name, logic [31:0] got, logic [31:0] exp);
@@ -132,6 +136,51 @@ module tb_accelerator;
         pw += 2;
     endtask
 
+    task automatic emit_rq(bit relu, int zp, int shift, logic [31:0] mult);
+        mem[pw]     = {OP_REQUANT, relu, 11'b0, 8'(zp), 2'b0, 6'(shift)};
+        mem[pw + 1] = mult;
+        pw += 2;
+    endtask
+
+    // requantization golden model (same formula as quantizer.sv header)
+    function automatic int rq(int acc, logic [31:0] m, int sh, int zp, bit rl);
+        longint prod, r, lo;
+        prod = longint'(acc) * longint'($signed(m));
+        r = (sh == 0) ? prod : (prod + (64'sd1 <<< (sh - 1))) >>> sh;
+        r = r + zp;
+        lo = rl ? longint'(zp) : -128;
+        if (r < lo) r = lo;
+        if (r > 127) r = 127;
+        return int'(r);
+    endfunction
+
+    int QM [0:15];     // requantized tile of the last model run
+    task automatic model_rq(int a_tile, int b_tile, int a2, int b2, logic [31:0] m, int sh, int zp, bit rl);
+        for (int r = 0; r < 4; r++)
+            for (int c = 0; c < 4; c++) begin
+                int e = dot(a_tile, b_tile, r, c);
+                if (a2 >= 0) e += dot(a2, b2, r, c);
+                QM[r*4 + c] = rq(e, m, sh, zp, rl);
+            end
+    endtask
+
+    // check the 16 stored bytes (4 words) at word_addr against QM
+    task automatic check_q(int word_addr, string name);
+        for (int r = 0; r < 4; r++)
+            for (int c = 0; c < 4; c++)
+                check($sformatf("%s Q[%0d][%0d]", name, r, c), mem[word_addr + r][8*c +: 8], 32'(QM[r*4 + c]) & 32'hFF);
+    endtask
+
+    // random but mostly non-saturating requant parameters
+    logic [31:0] rq_m; int rq_sh, rq_zp; bit rq_rl;
+    task automatic rand_rq();
+        rq_m  = $urandom_range(1 << 26, 1 << 22);
+        if ($urandom_range(1)) rq_m = -rq_m;
+        rq_sh = 31 + $urandom_range(4);
+        rq_zp = int'($urandom_range(255)) - 128;
+        rq_rl = 1'($urandom);
+    endtask
+
     // 4x4 int8 tile, row-major, one row per word
     int T [0:5][0:15];
     task automatic put_tile(int word_addr, int t);
@@ -192,7 +241,7 @@ module tb_accelerator;
     // Memory map (words)
     localparam int PROG1 = 'h000, PROG2 = 'h040, PROG_ERR = 'h080;
     localparam int A0 = 'h100, B0 = 'h110, A1 = 'h120, B1 = 'h130, A2 = 'h140, B2 = 'h150;
-    localparam int C1 = 'h200, C2 = 'h220;
+    localparam int C1 = 'h200, C2 = 'h220, Q1 = 'h300, Q2 = 'h310;
     localparam logic [31:0] SENT = 32'hDEAD_0000;
 
     task automatic clear_mem();
@@ -295,6 +344,121 @@ module tb_accelerator;
         fail_word = -1;
         run_job(PROG1, 16, 0, "after_write_error");
         check_result(C2, 4, 5, -1, 0, "C2_recovered");
+
+        // ---- REQUANT: LOAD, GEMM, REQUANT, STORE_Q, HALT ----
+        for (int n = 0; n < 8; n++) begin
+            clear_mem(); rand_tiles(); rand_rq();
+            pw = PROG1;
+            emit(OP_LOAD_ACT, 0, 0, A0);
+            emit(OP_LOAD_WGT, 0, 0, B0);
+            emit(OP_GEMM,     0, 0, 0);
+            emit_rq(rq_rl, rq_zp, rq_sh, rq_m);
+            emit(OP_STORE_Q,  0, 0, Q1);
+            emit(OP_HALT,     0, 0, 0);
+            put_tile(A0, 0); put_tile(B0, 1);
+            run_job(PROG1, 12, 0, $sformatf("requant_%0d", n));
+            model_rq(0, 1, -1, 0, rq_m, rq_sh, rq_zp, rq_rl);
+            check_q(Q1, $sformatf("rq%0d", n));
+            check("Q gap before", mem[Q1 - 1], SENT + Q1 - 1);
+            check("Q gap after",  mem[Q1 + 4], SENT + Q1 + 4);
+            check("Q tail untouched", mem[Q1 + 8], SENT + Q1 + 8);
+        end
+
+        // ---- accumulated K=8, one REQUANT (FETCH chained: block 2 stores) ----
+        for (int n = 0; n < 4; n++) begin
+            clear_mem(); rand_tiles(); rand_rq();
+            pw = PROG1;
+            emit(OP_LOAD_ACT, 0, 0, A0);
+            emit(OP_LOAD_WGT, 0, 0, B0);
+            emit(OP_GEMM,     0, 0, 0);
+            emit(OP_LOAD_ACT, 0, 0, A1);
+            emit(OP_LOAD_WGT, 0, 0, B1);
+            emit(OP_GEMM,     1, 0, 0);
+            emit_rq(rq_rl, rq_zp, rq_sh, rq_m);
+            emit(OP_FETCH,    0, 4, PROG2);
+            pw = PROG2;
+            emit(OP_STORE_Q,  0, 0, Q1);
+            emit(OP_HALT,     0, 0, 0);
+            put_tile(A0, 0); put_tile(B0, 1); put_tile(A1, 2); put_tile(B1, 3);
+            run_job(PROG1, 16, 0, $sformatf("requant_k8_%0d", n));
+            model_rq(0, 1, 2, 3, rq_m, rq_sh, rq_zp, rq_rl);
+            check_q(Q1, $sformatf("k8_%0d", n));
+        end
+
+        // ---- layer chaining: quantized tile is reloaded with LOAD_ACT, no repacking ----
+        for (int n = 0; n < 4; n++) begin
+            int e;
+            clear_mem(); rand_tiles(); rand_rq();
+            pw = PROG1;
+            emit(OP_LOAD_ACT, 0, 0, A0);
+            emit(OP_LOAD_WGT, 0, 0, B0);
+            emit(OP_GEMM,     0, 0, 0);
+            emit_rq(rq_rl, rq_zp, rq_sh, rq_m);
+            emit(OP_STORE_Q,  0, 0, Q1);
+            emit(OP_FETCH,    0, 10, PROG2);
+            pw = PROG2;
+            emit(OP_LOAD_ACT, 0, 0, Q1);
+            emit(OP_LOAD_WGT, 0, 0, B1);
+            emit(OP_GEMM,     0, 0, 0);
+            emit(OP_STORE,    0, 0, C2);
+            emit(OP_HALT,     0, 0, 0);
+            put_tile(A0, 0); put_tile(B0, 1); put_tile(B1, 3);
+            run_job(PROG1, 12, 0, $sformatf("chain_layers_%0d", n));
+            model_rq(0, 1, -1, 0, rq_m, rq_sh, rq_zp, rq_rl);
+            check_q(Q1, $sformatf("layer1_%0d", n));
+            for (int r = 0; r < 4; r++)
+                for (int c = 0; c < 4; c++) begin
+                    e = 0;
+                    for (int k = 0; k < 4; k++) e += QM[r*4 + k] * T[3][k*4 + c];
+                    check($sformatf("layer2_%0d C[%0d][%0d]", n, r, c), mem[C2 + r*4 + c], 32'(e));
+                end
+        end
+
+        // ---- the controller waits for the quantizer: a GEMM (accumulate=0 clears the PEs)
+        //      right after REQUANT must not disturb the quantized tile ----
+        for (int n = 0; n < 4; n++) begin
+            clear_mem(); rand_tiles(); rand_rq();
+            pw = PROG1;
+            emit(OP_LOAD_ACT, 0, 0, A0);
+            emit(OP_LOAD_WGT, 0, 0, B0);
+            emit(OP_GEMM,     0, 0, 0);
+            emit_rq(rq_rl, rq_zp, rq_sh, rq_m);
+            emit(OP_GEMM,     0, 0, 0);
+            emit(OP_STORE_Q,  0, 0, Q1);
+            emit(OP_STORE,    0, 0, C1);
+            emit(OP_HALT,     0, 0, 0);
+            put_tile(A0, 0); put_tile(B0, 1);
+            run_job(PROG1, 16, 0, $sformatf("requant_then_gemm_%0d", n));
+            model_rq(0, 1, -1, 0, rq_m, rq_sh, rq_zp, rq_rl);
+            check_q(Q1, $sformatf("rq_gemm%0d", n));
+            check_result(C1, 0, 1, -1, 0, $sformatf("rq_gemm_raw%0d", n));
+        end
+
+        // ---- REQUANT error paths ----
+        // shift 63 is outside the supported range
+        // (followed by a HALT so the error cannot come from running off the block)
+        clear_mem(); pw = PROG_ERR; emit_rq(0, 0, 63, 32'd1); emit(OP_HALT, 0, 0, 0);
+        run_job(PROG_ERR, 4, 1, "requant_shift63", 0);
+        clear_mem(); pw = PROG_ERR; emit_rq(1, 5, 62, 32'd1); emit(OP_HALT, 0, 0, 0);
+        run_job(PROG_ERR, 4, 0, "requant_shift62", 0);
+        clear_mem(); pw = PROG_ERR; emit_rq(0, 0, 0, 32'd1); emit(OP_HALT, 0, 0, 0);
+        run_job(PROG_ERR, 4, 0, "requant_shift0", 0);
+        // STORE_Q with a failing AXI write, then recovery
+        clear_mem(); rand_tiles(); rand_rq();
+        pw = PROG1;
+        emit(OP_LOAD_ACT, 0, 0, A0);
+        emit(OP_LOAD_WGT, 0, 0, B0);
+        emit(OP_GEMM,     0, 0, 0);
+        emit_rq(rq_rl, rq_zp, rq_sh, rq_m);
+        emit(OP_STORE_Q,  0, 0, Q1);
+        emit(OP_HALT,     0, 0, 0);
+        put_tile(A0, 0); put_tile(B0, 1);
+        fail_word = Q1 + 2;
+        run_job(PROG1, 12, 1, "store_q_error");
+        fail_word = -1;
+        run_job(PROG1, 12, 0, "after_store_q_error");
+        model_rq(0, 1, -1, 0, rq_m, rq_sh, rq_zp, rq_rl);
+        check_q(Q1, "recovered");
 
         if (errors == 0) $display("PASS");
         else $fatal(1, "%0d errors", errors);

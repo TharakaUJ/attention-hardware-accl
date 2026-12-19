@@ -31,6 +31,11 @@ HDRS          := $(foreach d,$(INCDIRS),$(wildcard $(ROOT)/$(d)/*.svh $(ROOT)/$(
 STAMP         := $(BUILD_DIR)/.stamp
 CONFIG        := $(FAMILY)|$(DEVICE)|$(TOP_LEVEL)|$(SDC)|$(PINS)|$(MANIFEST_PATH)
 
+
+IP_HW  ?= $(ROOT)/ip/$(PROJECT_NAME)_hw.tcl
+IP_DIR := $(BUILD_DIR)/ip
+IP_HDL := $(SRCS) $(filter-out $(SRCS),$(HDRS)) $(MEM)
+
 # Passed to setup.tcl through the environment, so spaces survive
 export Q_PROJECT := $(PROJECT_NAME)
 export Q_ROOT    := $(ROOT)
@@ -42,7 +47,7 @@ export Q_SDC     := $(SDC)
 export Q_PINS    := $(PINS)
 export Q_CONFIG  := $(CONFIG)
 
-.PHONY: FORCE open all setup lint drc synth fit asm sta power netlist rbf jic reports program clean help
+.PHONY: FORCE open all setup lint drc synth fit asm sta power netlist rbf jic reports program clean help ip
 .NOTPARALLEL:
 
 all: asm sta reports
@@ -123,3 +128,13 @@ program:
 clean:
 	@test -n "$(strip $(PROJECT_NAME))" || { echo "PROJECT_NAME is empty"; exit 1; }
 	rm -rf "$(BUILD_DIR)"
+
+
+ip: lint
+	@test -f "$(IP_HW)" || { echo "Missing $(IP_HW)"; exit 1; }
+	rm -rf "$(IP_DIR)"
+	mkdir -p "$(IP_DIR)/src"
+	cp $(IP_HDL) "$(IP_DIR)/src/"
+	cp "$(IP_HW)" "$(IP_DIR)/$(PROJECT_NAME)_hw.tcl"
+	printf 'set ip_files {%s}\n' "$(notdir $(IP_HDL))" > "$(IP_DIR)/files.tcl"
+	@echo "IP written to $(IP_DIR)"

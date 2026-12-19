@@ -7,13 +7,17 @@
 //
 // Instruction = 2 words:
 //   word0 [31:28] opcode   [27] accumulate (GEMM)   [7:0] length in words (FETCH)
-//   word1         byte address in system memory (unused by GEMM / HALT)
+//   word1         byte address in system memory (unused by GEMM / HALT);
+//                 multiplier for REQUANT
 //
 //   0  HALT      end of program, raises done
 //   1  LOAD_ACT  system memory -> activation tile buffer
 //   2  LOAD_WGT  system memory -> weight tile buffer
 //   3  GEMM      run one tile; accumulate=1 adds onto the previous result
 //   4  STORE     result buffer -> system memory
+//   6  REQUANT  word0 [27] relu  [15:8] zero_point  [5:0] shift (0..62), word1 multiplier.
+//               Runs the quantizer on the current result buffer (see quantizer.sv).
+//   7  STORE_Q  quantizer output (int8 tile, 4 words) -> system memory at word1
 //   5  FETCH     load `length` words from `address` over the instruction buffer
 //                and continue from its first word. Must be the last instruction
 //                of its block: the buffer is overwritten while it executes.
@@ -26,8 +30,9 @@ module controller #(
     parameter int WGT_BUFFER_SIZE    = 4,
     parameter int INST_BUFFER_SIZE   = 16,
     parameter int RESULT_BUFFER_SIZE = 16,
-    localparam int INST_ADDR_W = $clog2(INST_BUFFER_SIZE),
-    localparam int PC_W        = INST_ADDR_W + 1
+    parameter int QUANT_BUFFER_SIZE  = 4,
+    parameter int INST_ADDR_W = $clog2(INST_BUFFER_SIZE),
+    parameter int PC_W        = INST_ADDR_W + 1
 ) (
     input  logic clk,
     input  logic rst_n,
@@ -58,16 +63,26 @@ module controller #(
     // gemm
     output logic        gemm_start,
     output logic        gemm_accumulate,
-    input  logic        gemm_busy
+    input  logic        gemm_busy,
+
+    // quantizer
+    output logic        quant_start,
+    input  logic        quant_busy,
+    output logic [31:0] quant_multiplier,
+    output logic [5:0]  quant_shift,
+    output logic [7:0]  quant_zero_point,
+    output logic        quant_relu
 );
     localparam logic [3:0] OP_HALT = 4'd0, OP_LOAD_ACT = 4'd1, OP_LOAD_WGT = 4'd2,
-                           OP_GEMM = 4'd3, OP_STORE = 4'd4, OP_FETCH = 4'd5;
+                           OP_GEMM = 4'd3, OP_STORE = 4'd4, OP_FETCH = 4'd5,
+                           OP_REQUANT = 4'd6, OP_STORE_Q = 4'd7;
 
     localparam int WGT_BASE  = ACT_BUFFER_SIZE;
     localparam int INST_BASE = ACT_BUFFER_SIZE + WGT_BUFFER_SIZE;
 
-    typedef enum logic [2:0] {S_IDLE, S_CMD, S_CMD_WAIT, S_DECODE,
-                              S_GEMM_START, S_GEMM_WAIT, S_FINISH} state_t;
+    typedef enum logic [3:0] {S_IDLE, S_CMD, S_CMD_WAIT, S_DECODE,
+                              S_GEMM_START, S_GEMM_WAIT,
+                              S_QUANT_START, S_QUANT_WAIT, S_FINISH} state_t;
     state_t state;
 
     logic [PC_W-1:0] pc;            // word index of the next instruction
@@ -86,6 +101,7 @@ module controller #(
     assign cmd_index       = c_index;
     assign cmd_words       = c_words;
     assign gemm_start      = state == S_GEMM_START;
+    assign quant_start     = state == S_QUANT_START;
 
     wire [3:0] opcode = inst_word0[31:28];
 
@@ -107,6 +123,10 @@ module controller #(
             c_index         <= '0;
             c_words         <= '0;
             gemm_accumulate <= 1'b0;
+            quant_multiplier <= '0;
+            quant_shift      <= '0;
+            quant_zero_point <= '0;
+            quant_relu       <= 1'b0;
         end else begin
             done  <= 1'b0;
             error <= 1'b0;
@@ -178,6 +198,27 @@ module controller #(
                                 state           <= S_GEMM_START;
                             end
 
+                            OP_STORE_Q: begin
+                                c_write <= 1'b1;
+                                c_addr  <= inst_word1;
+                                c_index <= 8'(RESULT_BUFFER_SIZE);
+                                c_words <= 8'(QUANT_BUFFER_SIZE);
+                                state   <= S_CMD;
+                            end
+
+                            OP_REQUANT: begin
+                                if (inst_word0[5:0] == 6'd63) begin
+                                    err   <= 1'b1;      // shift range is 0..62
+                                    state <= S_FINISH;
+                                end else begin
+                                    quant_relu       <= inst_word0[27];
+                                    quant_zero_point <= inst_word0[15:8];
+                                    quant_shift      <= inst_word0[5:0];
+                                    quant_multiplier <= inst_word1;
+                                    state            <= S_QUANT_START;
+                                end
+                            end
+
                             OP_FETCH: begin
                                 if (len_ok(32'(inst_word0[7:0]))) begin
                                     c_write     <= 1'b0;
@@ -204,6 +245,10 @@ module controller #(
                 // gemm_start is high for this one cycle; busy is high the next
                 S_GEMM_START: state <= S_GEMM_WAIT;
                 S_GEMM_WAIT:  if (!gemm_busy) state <= S_DECODE;
+
+                // quant_start is high for this one cycle; busy is high the next
+                S_QUANT_START: state <= S_QUANT_WAIT;
+                S_QUANT_WAIT:  if (!quant_busy) state <= S_DECODE;
 
                 S_FINISH: begin
                     done  <= 1'b1;

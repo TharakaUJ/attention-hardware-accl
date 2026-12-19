@@ -1,16 +1,17 @@
 `timescale 1ps/1ps
 module tb_unified_memory_interface;
-    localparam int A = 4, W = 4, I = 16, R = 16, N = A + W + I;
+    localparam int A = 4, W = 4, I = 16, R = 16, Q = 4, N = A + W + I;
 
     logic [N-1:0][31:0] write_bus;
     logic [N-1:0] write_en;
-    logic [R-1:0][31:0] read_bus;
+    logic [R+Q-1:0][31:0] read_bus;
     logic [A-1:0] write_en_act;
     logic [W-1:0] write_en_weight;
     logic [I-1:0] write_en_inst;
     logic [A-1:0][31:0] act_in;
     logic [W-1:0][31:0] weight_in;
     logic [R-1:0][31:0] result_out;
+    logic [Q-1:0][31:0] quant_out;
     logic [I-1:0][31:0] inst_in;
     int errors = 0;
 
@@ -21,6 +22,7 @@ module tb_unified_memory_interface;
     // inputs are registered, the same way the AXI slave drives them
     logic [N-1:0][31:0] next_bus;
     logic [R-1:0][31:0] next_res;
+    logic [Q-1:0][31:0] next_q;
     logic [N-1:0] next_en;
     always_ff @(posedge clk) begin
         for (int i = 0; i < N; i++) begin
@@ -28,6 +30,7 @@ module tb_unified_memory_interface;
             write_en[i]  <= next_en[i];
         end
         for (int i = 0; i < R; i++) result_out[i] <= next_res[i];
+        for (int i = 0; i < Q; i++) quant_out[i]  <= next_q[i];
     end
 
     unified_memory_interface dut (.*);
@@ -55,6 +58,7 @@ module tb_unified_memory_interface;
             check("write_en_inst", i, write_en_inst[i], write_en[A+W+i]);
         end
         for (int i = 0; i < R; i++) check("read_bus", i, read_bus[i], result_out[i]);
+        for (int i = 0; i < Q; i++) check("read_bus_q", i, read_bus[R+i], quant_out[i]);
     endtask
 
     initial begin
@@ -66,6 +70,7 @@ module tb_unified_memory_interface;
                 next_bus[i] = $urandom;
             end
             for (int i = 0; i < R; i++) next_res[i] = $urandom;
+            for (int i = 0; i < Q; i++) next_q[i] = $urandom;
             check_all();
         end
         if (errors == 0) $display("PASS");

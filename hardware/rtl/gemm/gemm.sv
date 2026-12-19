@@ -7,7 +7,7 @@ module gemm #(
     parameter int ARRAY_WIDTH = 4,
     parameter int BUFFER_HEIGHT = ARRAY_HEIGHT,
     parameter int BUFFER_LENGTH = ARRAY_WIDTH,
-    localparam int NUM_WORDS = (BUFFER_HEIGHT * BUFFER_LENGTH * DATA_WIDTH) / BUS_WIDTH
+    parameter int NUM_WORDS = (BUFFER_HEIGHT * BUFFER_LENGTH * DATA_WIDTH) / BUS_WIDTH
 ) (
     input logic clk,
     input logic rst_n,

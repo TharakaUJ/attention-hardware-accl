@@ -4,7 +4,7 @@
 # writes soc_system.qsys in the current directory (see hardware/soc/Makefile).
 #
 # Address map (CPU data manager):
-#   0x0000_0000  ram            128 KB on-chip memory (code, data, accelerator buffers)
+#   0x0000_0000  ram            256 KB on-chip memory (code, data, accelerator buffers)
 #   0x0004_0000  cpu.dm_agent   debug module (JTAG download / debugger)
 #   0x0005_0000  cpu.timer_sw_agent  machine timer + software interrupt
 #   0x0005_0100  jtag           JTAG UART (stdout), IRQ 0
@@ -14,7 +14,7 @@
 
 package require -exact qsys 18.0
 
-set RAM_BYTES 131072
+set RAM_BYTES 262144   ;# 256 KB = 0x0..0x3FFFF, ends where cpu.dm_agent starts
 set CLOCK_HZ  50000000
 
 create_system soc_system

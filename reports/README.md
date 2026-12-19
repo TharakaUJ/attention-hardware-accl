@@ -32,6 +32,8 @@ accelerator; the Nios V packs the input and unpacks the output.
 - Board: **20 of 20** test digits correct, each the same as the Python model. About 7.6 s
   per image: the attention takes 1.1 ms, the rest is software floating point on the Nios V/m
   (patch embedding, LayerNorms, MLP, classifier).
+- Your own digits: `make -C hardware/soc gui` opens a page where you draw a digit (or pick a
+  test image); the board classifies it and its answer is shown next to the Python model's.
 
 **Speed** (50 MHz, one attention)
 

@@ -7,7 +7,9 @@
 #   make program    load the .sof into the FPGA over the USB-Blaster
 #   make bsp        Nios V HAL board support package from the .sopcinfo
 #   make app        compile the C program APP (default tile_q, sources in sw/APP)
+#   make download   download the app into the running FPGA (starts it)
 #   make run        program the FPGA, download the app and open the JTAG UART terminal
+#   make shell      open niosv-shell (interactive shell with the Nios V tools on PATH)
 #   make clean      remove build/soc
 #
 # Everything is written to hardware/build/soc (and build/accelerator_ip for the IP).
@@ -18,10 +20,19 @@ BUILD   := $(HW)/build/soc
 IP_DIR  := $(HW)/build/accelerator_ip/ip
 
 QUARTUS_BIN := $(dir $(shell which quartus_sh))
-SOPC_BIN    := $(QUARTUS_BIN)../sopc_builder/bin/
-NIOSV_BIN   := $(QUARTUS_BIN)../../niosv/bin/
-RISCV_BIN   := $(QUARTUS_BIN)../../riscfree/toolchain/riscv32-unknown-elf/bin
-export PATH := $(RISCV_BIN):$(NIOSV_BIN):$(PATH)
+ACDS        := $(abspath $(QUARTUS_BIN)../..)
+SOPC_BIN    := $(ACDS)/quartus/sopc_builder/bin/
+NIOSV_BIN   := $(ACDS)/niosv/bin/
+
+# The same environment niosv-shell sets up (niosv/bin/niosv-shell-files/main.py).
+# niosv-shell starts a new shell, so it cannot be sourced into make; `make shell` opens it.
+RISCFREE    := $(ACDS)/riscfree
+NIOSV_PATH  := $(ACDS)/niosv/bin:$(ACDS)/syscon/bin:$(ACDS)/qsys/bin:$(ACDS)/quartus/bin
+NIOSV_PATH  := $(NIOSV_PATH):$(RISCFREE)/build_tools/bin:$(RISCFREE)/build_tools/cmake/bin
+NIOSV_PATH  := $(NIOSV_PATH):$(RISCFREE)/toolchain/riscv32-unknown-elf/bin
+NIOSV_PATH  := $(NIOSV_PATH):$(RISCFREE)/RiscFree:$(RISCFREE)/debugger/gdbserver-riscv
+export PATH := $(NIOSV_PATH):$(PATH)
+export SOPC_KIT_NIOS2 := $(ACDS)/nios2eds
 
 FAMILY := Cyclone IV E
 DEVICE := EP4CE115F29C7
@@ -44,11 +55,11 @@ APP_DIR  := $(BUILD)/app/$(APP)
 APP_SRCS := $(wildcard sw/$(APP)/*.c sw/$(APP)/*.h)
 ELF      := $(APP_DIR)/build/$(APP).elf
 
-.PHONY: all ip qsys generate sof program bsp app run clean help
+.PHONY: all ip qsys generate sof program bsp app download run shell clean help
 all: sof app
 
 help:
-	@sed -n '3,13p' Makefile
+	@sed -n '3,15p' Makefile
 
 # ---------------- accelerator component ----------------
 $(IP_DIR)/accelerator_ip_hw.tcl: $(IP_SRCS) $(HW)/ip/accelerator.f
@@ -101,11 +112,16 @@ $(ELF): $(BSP_DIR)/settings.bsp $(APP_SRCS)
 	$(MAKE) -C $(APP_DIR)/build
 app: $(ELF)
 
-# Load the FPGA, download the program over JTAG (it starts right away), show its output
-run: $(SOF) $(ELF)
-	quartus_pgm -c "$(CABLE)" -m jtag -o "p;$(SOF)"
-	$(NIOSV_BIN)niosv-download -g $(ELF)
+# Download the program over JTAG into the running FPGA (it starts right away)
+download: $(ELF)
+	niosv-download -g $(ELF)
+
+# Load the FPGA, download the program, show its output
+run: program download
 	juart-terminal
+
+shell:
+	$(NIOSV_BIN)niosv-shell
 
 clean:
 	rm -rf $(BUILD)

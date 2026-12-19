@@ -1,15 +1,25 @@
 // Full attention on the accelerator, built up step by step (see model/attn_int8.py).
-// Now:  Q, K, V = REQUANT(X W^T)   (int8, 16 x 64)
-//       S       = Q K^T            (int32, 16 x 16)
+//   Q, K, V = REQUANT(X W^T)   accelerator   int8, 16 x 64
+//   S       = Q K^T            accelerator   int32, 16 x 16
+//   P       = softmax(S)       Nios V        int8 0..127, 16 x 16 (softmax.c)
+//   O       = REQUANT(P V)     accelerator   int8, 16 x 64
 // each compared with the Python model.
 #include <stdint.h>
 #include <stdio.h>
 
 #include "acc.h"
 #include "attn_data.h"
+#include "softmax.h"
+
+// softmax.c hard-codes these; they must match the Python definition
+_Static_assert(SOFTMAX_EXP_FRAC == SM_EXP_FRAC && SOFTMAX_RECIP_SHIFT == SM_RECIP_SHIFT &&
+               SOFTMAX_P_LEVELS == SM_P_LEVELS, "softmax.h does not match attn_data.h");
 
 static int8_t  q[ATTN_N][ATTN_D], k[ATTN_N][ATTN_D], v[ATTN_N][ATTN_D];
 static int32_t s[ATTN_N][ATTN_N];
+static int8_t  p[ATTN_N][ATTN_N];
+static int8_t  vt[ATTN_D][ATTN_N];          // V transposed, for O = P V
+static int8_t  o[ATTN_N][ATTN_D];
 
 // Compare a matrix with the expected one; print the first few differences
 static int check_i8(const char *name, const int8_t *got, const int8_t *exp, int rows, int cols)
@@ -47,12 +57,12 @@ static void stats(const char *name)
 
 int main(void)
 {
-    printf("\nattention accelerator: Q, K, V, S\n");
+    printf("\nattention accelerator: full attention\n");
 
     // not plausible results, so a missing write shows up as a mismatch
     for (int i = 0; i < ATTN_N; i++) {
-        for (int j = 0; j < ATTN_D; j++) q[i][j] = k[i][j] = v[i][j] = 0x55;
-        for (int j = 0; j < ATTN_N; j++) s[i][j] = 0x55555555;
+        for (int j = 0; j < ATTN_D; j++) q[i][j] = k[i][j] = v[i][j] = o[i][j] = 0x55;
+        for (int j = 0; j < ATTN_N; j++) { s[i][j] = 0x55555555; p[i][j] = 0x55; }
     }
 
     // Q, K, V = REQUANT(X W^T): A = X, B = W[out][in]
@@ -70,12 +80,25 @@ int main(void)
     if (acc_gemm(&q[0][0], &k[0][0], ATTN_N, ATTN_D, ATTN_N, 0, 0, 0, &s[0][0])) goto acc_fail;
     stats("S");
 
+    // P = softmax(S) on the Nios
+    softmax_rows(&s[0][0], ATTN_N, ATTN_N, SM_MULT, SM_SHIFT, sm_exp_table, &p[0][0]);
+
+    // O = REQUANT(P V): acc_gemm computes A . B^T, so B = V^T
+    for (int i = 0; i < ATTN_N; i++)
+        for (int j = 0; j < ATTN_D; j++) vt[j][i] = v[i][j];
+    if (acc_gemm(&p[0][0], &vt[0][0], ATTN_N, ATTN_N, ATTN_D,
+                 ATTN_O_MULT, ATTN_O_SHIFT, &o[0][0], 0)) goto acc_fail;
+    stats("O");
+
     int errors = 0;
     errors += check_i8("Q", &q[0][0], &attn_expected_q[0][0], ATTN_N, ATTN_D);
     errors += check_i8("K", &k[0][0], &attn_expected_k[0][0], ATTN_N, ATTN_D);
     errors += check_i8("V", &v[0][0], &attn_expected_v[0][0], ATTN_N, ATTN_D);
     errors += check_i32("S", &s[0][0], &attn_expected_s[0][0], ATTN_N, ATTN_N);
-    printf("S row 0: %ld %ld %ld %ld ...\n", (long)s[0][0], (long)s[0][1], (long)s[0][2], (long)s[0][3]);
+    errors += check_i8("P", &p[0][0], &attn_expected_p[0][0], ATTN_N, ATTN_N);
+    errors += check_i8("O", &o[0][0], &attn_expected_o[0][0], ATTN_N, ATTN_D);
+    printf("P row 0: %d %d %d %d ...\n", p[0][0], p[0][1], p[0][2], p[0][3]);
+    printf("O row 0: %d %d %d %d ...\n", o[0][0], o[0][1], o[0][2], o[0][3]);
     printf(errors ? "FAIL\n" : "PASS\n");
     return 0;
 

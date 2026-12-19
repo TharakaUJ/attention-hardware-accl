@@ -1,10 +1,10 @@
-// Full attention, built up step by step (see model/attn_int8.py):
+// Full attention (see model/attn_int8.py):
 //   Q, K, V = REQUANT(X W^T)   GEMM     int8, 16 x 64
 //   S       = Q K^T            GEMM     int32, 16 x 16
 //   P       = softmax(S)       Nios V   int8 0..127, 16 x 16 (softmax.c)
 //   O       = REQUANT(P V)     GEMM     int8, 16 x 64
-// The same pipeline runs twice: GEMMs in plain C (baseline.c), then on the accelerator
-// (acc.c). Both are compared with the Python model and timed per stage.
+// Runs twice: all in plain C (baseline.c), then with the GEMMs on the accelerator.
+// Both are compared with the Python model and timed per stage.
 #include <stdint.h>
 #include <stdio.h>
 
@@ -18,55 +18,187 @@
 _Static_assert(SOFTMAX_EXP_FRAC == SM_EXP_FRAC && SOFTMAX_RECIP_SHIFT == SM_RECIP_SHIFT &&
                SOFTMAX_P_LEVELS == SM_P_LEVELS, "softmax.h does not match attn_data.h");
 
-typedef void gemm_fn(const int8_t *a, const int8_t *b, int m, int k, int n,
-                     uint32_t mult, int shift, int8_t *out_i8, int32_t *out_i32);
+#define N   ATTN_N                    // 16 tokens
+#define D   ATTN_D                    // 64 features
+#define NT  (N / ACC_T)               // 4 tiles
+#define DT  (D / ACC_T)               // 16 tiles
 
-static int8_t  q[ATTN_N][ATTN_D], k[ATTN_N][ATTN_D], v[ATTN_N][ATTN_D];
-static int32_t s[ATTN_N][ATTN_N];
-static int8_t  p[ATTN_N][ATTN_N];
-static int8_t  vt[ATTN_D][ATTN_N];          // V transposed, for O = P V
-static int8_t  o[ATTN_N][ATTN_D];
+// Results, row-major (both runs write them, then they are checked)
+static int8_t  q[N][D], k[N][D], v[N][D];
+static int32_t s[N][N];
+static int8_t  p[N][N];
+static int8_t  vt[D][N];              // V transposed (software run only)
+static int8_t  o[N][D];
 
-// Cycles per stage: [run][stage], run 0 = software, 1 = accelerator
-enum { ST_Q, ST_K, ST_V, ST_S, ST_SOFTMAX, ST_VT, ST_O, N_STAGES };
-static const char *stage_name[N_STAGES] = { "Q", "K", "V", "S", "softmax", "V^T", "O" };
-static uint32_t cyc[2][N_STAGES];
-static uint32_t acc_run_cyc[N_STAGES];      // of the accelerator run: cycles the accelerator works
+// ---------------- timing: one "lap" per stage ----------------
+#define MAX_LAPS 12
+typedef struct {
+    const char *name[MAX_LAPS];
+    uint32_t cyc[MAX_LAPS], busy[MAX_LAPS];   // busy: cycles the accelerator ran
+    int n;
+    uint32_t t;
+} laps_t;
 
-// acc_gemm with the gemm_fn signature; an accelerator error is remembered and reported
-static int acc_failed;
-static void acc_gemm_fn(const int8_t *a, const int8_t *b, int m, int k, int n,
-                        uint32_t mult, int shift, int8_t *out_i8, int32_t *out_i32)
+static void lap_start(laps_t *l) { l->n = 0; l->t = cycles(); }
+
+static void lap(laps_t *l, const char *name, uint32_t busy)
 {
-    if (acc_gemm(a, b, m, k, n, mult, shift, out_i8, out_i32)) acc_failed = 1;
+    uint32_t now = cycles();
+    l->name[l->n] = name;
+    l->cyc[l->n]  = now - l->t;
+    l->busy[l->n] = busy;
+    l->n++;
+    l->t = cycles();
 }
 
-static void attention(gemm_fn *gemm, uint32_t *t, uint32_t *acc_t)
+static uint32_t lap_total(const laps_t *l)
 {
-    uint32_t t0;
-#define STAGE(st, call) do { t0 = cycles(); call; t[st] = cycles() - t0; \
-                             if (acc_t) acc_t[st] = acc_cyc_run; } while (0)
+    uint32_t sum = 0;
+    for (int i = 0; i < l->n; i++) sum += l->cyc[i];
+    return sum;
+}
 
-    STAGE(ST_Q, gemm(&attn_x[0][0], &attn_wq[0][0], ATTN_N, ATTN_D, ATTN_D,
-                     ATTN_Q_MULT, ATTN_Q_SHIFT, &q[0][0], 0));
-    STAGE(ST_K, gemm(&attn_x[0][0], &attn_wk[0][0], ATTN_N, ATTN_D, ATTN_D,
-                     ATTN_K_MULT, ATTN_K_SHIFT, &k[0][0], 0));
-    STAGE(ST_V, gemm(&attn_x[0][0], &attn_wv[0][0], ATTN_N, ATTN_D, ATTN_D,
-                     ATTN_V_MULT, ATTN_V_SHIFT, &v[0][0], 0));
-    // S = Q K^T: A = Q, B = K as it is (the GEMM computes A . B^T), int32 out
-    STAGE(ST_S, gemm(&q[0][0], &k[0][0], ATTN_N, ATTN_D, ATTN_N, 0, 0, 0, &s[0][0]));
-    if (acc_t) acc_t[ST_SOFTMAX] = acc_t[ST_VT] = 0;
-    t0 = cycles();
-    softmax_rows(&s[0][0], ATTN_N, ATTN_N, SM_MULT, SM_SHIFT, sm_exp_table, &p[0][0]);
-    t[ST_SOFTMAX] = cycles() - t0;
-    // O = REQUANT(P V), B = V^T
-    t0 = cycles();
-    for (int i = 0; i < ATTN_N; i++)
-        for (int j = 0; j < ATTN_D; j++) vt[j][i] = v[i][j];
-    t[ST_VT] = cycles() - t0;
-    STAGE(ST_O, gemm(&p[0][0], &vt[0][0], ATTN_N, ATTN_N, ATTN_D,
-                     ATTN_O_MULT, ATTN_O_SHIFT, &o[0][0], 0));
-#undef STAGE
+static void lap_print(const char *title, const laps_t *l)
+{
+    uint32_t busy = 0;
+    printf("\n%s (clock cycles, 50 MHz)          accelerator busy\n", title);
+    for (int i = 0; i < l->n; i++) {
+        printf("  %-10s %10lu", l->name[i], (unsigned long)l->cyc[i]);
+        if (l->busy[i]) printf("   %10lu", (unsigned long)l->busy[i]);
+        printf("\n");
+        busy += l->busy[i];
+    }
+    uint32_t total = lap_total(l);
+    printf("  %-10s %10lu   %10lu   = %lu us\n", "total", (unsigned long)total,
+           (unsigned long)busy, (unsigned long)(total / 50));
+}
+
+// ---------------- software run ----------------
+static laps_t sw_laps;
+
+static void attention_sw(void)
+{
+    laps_t *l = &sw_laps;
+    lap_start(l);
+    sw_gemm(&attn_x[0][0], &attn_wq[0][0], N, D, D, ATTN_Q_MULT, ATTN_Q_SHIFT, &q[0][0], 0);
+    lap(l, "Q", 0);
+    sw_gemm(&attn_x[0][0], &attn_wk[0][0], N, D, D, ATTN_K_MULT, ATTN_K_SHIFT, &k[0][0], 0);
+    lap(l, "K", 0);
+    sw_gemm(&attn_x[0][0], &attn_wv[0][0], N, D, D, ATTN_V_MULT, ATTN_V_SHIFT, &v[0][0], 0);
+    lap(l, "V", 0);
+    sw_gemm(&q[0][0], &k[0][0], N, D, N, 0, 0, 0, &s[0][0]);
+    lap(l, "S", 0);
+    softmax_rows(&s[0][0], N, N, SM_MULT, SM_SHIFT, sm_exp_table, &p[0][0]);
+    lap(l, "softmax", 0);
+    for (int i = 0; i < N; i++)
+        for (int j = 0; j < D; j++) vt[j][i] = v[i][j];
+    lap(l, "V^T", 0);
+    sw_gemm(&p[0][0], &vt[0][0], N, N, D, ATTN_O_MULT, ATTN_O_SHIFT, &o[0][0], 0);
+    lap(l, "O", 0);
+}
+
+// ---------------- accelerator run ----------------
+// Every matrix stays in tile form between stages. Grids of int8 tiles (4 words each):
+static uint32_t wq_b[DT * DT][4], wk_a[DT * DT][4], wv_b[DT * DT][4];   // packed once
+static uint32_t x_a[NT * DT][4], x_b[NT * DT][4];                       // X as A and as B
+static uint32_t q_t[NT * DT][4];      // Q   4 x 16 tiles
+static uint32_t kt_t[DT * NT][4];     // K^T 16 x 4 tiles
+static uint32_t v_t[NT * DT][4];      // V   4 x 16 tiles
+static uint32_t s_t[NT * NT][16];     // S   4 x 4 int32 tiles (16 words)
+static uint32_t p_a[NT * NT][4];      // P   4 x 4 tiles
+static uint32_t o_t[NT * DT][4];      // O   4 x 16 tiles
+
+// tile (r, c) at base + r * row_step + c * col_step words
+#define VIEW(buf, row_step, col_step)  ((acc_tiles_t){ &(buf)[0][0], (row_step), (col_step) })
+#define X_A   VIEW(x_a,  DT * 4, 4)
+#define X_B   VIEW(x_b,  DT * 4, 4)
+#define WQ_B  VIEW(wq_b, DT * 4, 4)
+#define WK_A  VIEW(wk_a, DT * 4, 4)
+#define WV_B  VIEW(wv_b, DT * 4, 4)
+#define Q_T   VIEW(q_t,  DT * 4, 4)
+#define KT_T  VIEW(kt_t, NT * 4, 4)
+#define V_T   VIEW(v_t,  DT * 4, 4)
+#define S_T   VIEW(s_t,  NT * 16, 16)
+#define P_A   VIEW(p_a,  NT * 4, 4)
+#define O_T   VIEW(o_t,  DT * 4, 4)
+// The same tiles read as the transposed grid (steps swapped):
+//   B of S = Q K^T is K:   B tile (j, kb) = K^T tile (kb, j)
+//   B of O = P V   is V^T: B tile (j, kb) = V tile (kb, j)
+#define K_AS_B  VIEW(kt_t, 4, NT * 4)
+#define V_AS_B  VIEW(v_t,  4, DT * 4)
+
+#define PROG(name, mt, kt, nt) \
+    static uint32_t name##_blocks[ACC_GEMM_BLOCKS(mt, kt, nt)][ACC_BLOCK_WORDS]; \
+    static acc_prog_t name = { name##_blocks, ACC_GEMM_BLOCKS(mt, kt, nt), 0, 0, 0 }
+PROG(prog_q,  NT, DT, DT);            // Q   = X Wq^T
+PROG(prog_kt, DT, DT, NT);            // K^T = Wk X^T
+PROG(prog_v,  NT, DT, DT);            // V   = X Wv^T
+PROG(prog_s,  NT, DT, NT);            // S   = Q K^T
+PROG(prog_o,  NT, NT, DT);            // O   = P V
+
+// Once: pack the weights, build the five programs
+static int setup(void)
+{
+    uint32_t t0 = cycles();
+    acc_pack_b(&attn_wq[0][0], D, D, WQ_B);
+    acc_pack_a(&attn_wk[0][0], D, D, WK_A);
+    acc_pack_b(&attn_wv[0][0], D, D, WV_B);
+    uint32_t t1 = cycles();
+    int err = 0;
+    err |= acc_build_gemm(&prog_q,  X_A,  WQ_B,   Q_T,  NT, DT, DT, 1, ATTN_Q_MULT, ATTN_Q_SHIFT);
+    err |= acc_build_gemm(&prog_kt, WK_A, X_B,    KT_T, DT, DT, NT, 1, ATTN_K_MULT, ATTN_K_SHIFT);
+    err |= acc_build_gemm(&prog_v,  X_A,  WV_B,   V_T,  NT, DT, DT, 1, ATTN_V_MULT, ATTN_V_SHIFT);
+    err |= acc_build_gemm(&prog_s,  Q_T,  K_AS_B, S_T,  NT, DT, NT, 0, 0, 0);
+    err |= acc_build_gemm(&prog_o,  P_A,  V_AS_B, O_T,  NT, NT, DT, 1, ATTN_O_MULT, ATTN_O_SHIFT);
+    uint32_t t2 = cycles();
+
+    const acc_prog_t *progs[] = { &prog_q, &prog_kt, &prog_v, &prog_s, &prog_o };
+    const char *names[] = { "Q", "K^T", "V", "S", "O" };
+    uint32_t bytes = 0;
+    printf("\nsetup (once): pack weights %lu cycles, build programs %lu cycles\n",
+           (unsigned long)(t1 - t0), (unsigned long)(t2 - t1));
+    for (int i = 0; i < 5; i++) {
+        printf("  program %-4s %5lu instructions, %3lu blocks\n", names[i],
+               (unsigned long)progs[i]->n_insts, (unsigned long)progs[i]->n_blocks);
+        bytes += progs[i]->max_blocks * ACC_BLOCK_WORDS * 4;
+    }
+    printf("  program memory %lu bytes\n", (unsigned long)bytes);
+    return err;
+}
+
+// Per input: pack X, run the programs, softmax on the Nios
+static laps_t acc_laps;
+
+static int attention_acc(void)
+{
+    laps_t *l = &acc_laps;
+    int err = 0;
+    lap_start(l);
+    acc_pack_a(&attn_x[0][0], N, D, X_A);
+    acc_pack_b(&attn_x[0][0], N, D, X_B);
+    lap(l, "pack X", 0);
+    err |= acc_run(&prog_q);   lap(l, "Q", acc_cyc_run);
+    err |= acc_run(&prog_kt);  lap(l, "K^T", acc_cyc_run);
+    err |= acc_run(&prog_v);   lap(l, "V", acc_cyc_run);
+    err |= acc_run(&prog_s);   lap(l, "S", acc_cyc_run);
+    acc_unpack_i32(S_T, N, N, &s[0][0]);
+    lap(l, "unpack S", 0);
+    softmax_rows(&s[0][0], N, N, SM_MULT, SM_SHIFT, sm_exp_table, &p[0][0]);
+    lap(l, "softmax", 0);
+    acc_pack_a(&p[0][0], N, N, P_A);
+    lap(l, "pack P", 0);
+    err |= acc_run(&prog_o);   lap(l, "O", acc_cyc_run);
+    acc_unpack_i8(O_T, N, D, &o[0][0]);
+    lap(l, "unpack O", 0);
+
+    // only for checking (not timed): Q, K, V back to row-major
+    static int8_t kt[D][N];
+    acc_unpack_i8(Q_T, N, D, &q[0][0]);
+    acc_unpack_i8(KT_T, D, N, &kt[0][0]);
+    for (int i = 0; i < N; i++)
+        for (int j = 0; j < D; j++) k[i][j] = kt[j][i];
+    acc_unpack_i8(V_T, N, D, &v[0][0]);
+    return err;
 }
 
 // ---------------- checking ----------------
@@ -98,21 +230,21 @@ static int check_i32(const char *name, const int32_t *got, const int32_t *exp, i
 // not plausible results, so a missing write shows up as a mismatch
 static void clear_outputs(void)
 {
-    for (int i = 0; i < ATTN_N; i++) {
-        for (int j = 0; j < ATTN_D; j++) q[i][j] = k[i][j] = v[i][j] = o[i][j] = 0x55;
-        for (int j = 0; j < ATTN_N; j++) { s[i][j] = 0x55555555; p[i][j] = 0x55; }
+    for (int i = 0; i < N; i++) {
+        for (int j = 0; j < D; j++) q[i][j] = k[i][j] = v[i][j] = o[i][j] = 0x55;
+        for (int j = 0; j < N; j++) { s[i][j] = 0x55555555; p[i][j] = 0x55; }
     }
 }
 
 static int check_outputs(const char *run)
 {
     int e = 0;
-    e += check_i8("Q", &q[0][0], &attn_expected_q[0][0], ATTN_N, ATTN_D);
-    e += check_i8("K", &k[0][0], &attn_expected_k[0][0], ATTN_N, ATTN_D);
-    e += check_i8("V", &v[0][0], &attn_expected_v[0][0], ATTN_N, ATTN_D);
-    e += check_i32("S", &s[0][0], &attn_expected_s[0][0], ATTN_N, ATTN_N);
-    e += check_i8("P", &p[0][0], &attn_expected_p[0][0], ATTN_N, ATTN_N);
-    e += check_i8("O", &o[0][0], &attn_expected_o[0][0], ATTN_N, ATTN_D);
+    e += check_i8("Q", &q[0][0], &attn_expected_q[0][0], N, D);
+    e += check_i8("K", &k[0][0], &attn_expected_k[0][0], N, D);
+    e += check_i8("V", &v[0][0], &attn_expected_v[0][0], N, D);
+    e += check_i32("S", &s[0][0], &attn_expected_s[0][0], N, N);
+    e += check_i8("P", &p[0][0], &attn_expected_p[0][0], N, N);
+    e += check_i8("O", &o[0][0], &attn_expected_o[0][0], N, D);
     printf("%s: Q K V S P O vs Python, %d mismatches\n", run, e);
     return e;
 }
@@ -123,32 +255,20 @@ int main(void)
     int errors = 0;
 
     clear_outputs();
-    attention(sw_gemm, cyc[0], 0);
+    attention_sw();
     errors += check_outputs("software   ");
 
+    if (setup()) { printf("FAIL: program does not fit\n"); return 1; }
     clear_outputs();
-    attention(acc_gemm_fn, cyc[1], acc_run_cyc);
-    if (acc_failed) { printf("FAIL: accelerator error or timeout\n"); return 1; }
+    if (attention_acc()) { printf("FAIL: accelerator error or timeout\n"); return 1; }
     errors += check_outputs("accelerator");
     printf("O row 0: %d %d %d %d ...\n", o[0][0], o[0][1], o[0][2], o[0][3]);
 
-    // timing table
-    uint32_t sum[2] = { 0, 0 }, sum_run = 0;
-    printf("\nclock cycles (50 MHz)  software  accelerator  (accelerator busy)  speedup\n");
-    for (int st = 0; st < N_STAGES; st++) {
-        printf("%-8s           %10lu   %10lu   %10lu          %5lu.%01lux\n", stage_name[st],
-               (unsigned long)cyc[0][st], (unsigned long)cyc[1][st], (unsigned long)acc_run_cyc[st],
-               (unsigned long)(cyc[0][st] / cyc[1][st]),
-               (unsigned long)(cyc[0][st] * 10 / cyc[1][st] % 10));
-        sum[0] += cyc[0][st];
-        sum[1] += cyc[1][st];
-        sum_run += acc_run_cyc[st];
-    }
-    printf("total              %10lu   %10lu   %10lu          %5lu.%01lux\n",
-           (unsigned long)sum[0], (unsigned long)sum[1], (unsigned long)sum_run,
-           (unsigned long)(sum[0] / sum[1]), (unsigned long)(sum[0] * 10 / sum[1] % 10));
-    printf("time               %7lu us   %7lu us\n",
-           (unsigned long)(sum[0] / 50), (unsigned long)(sum[1] / 50));
+    lap_print("software", &sw_laps);
+    lap_print("accelerator", &acc_laps);
+    uint32_t t_sw = lap_total(&sw_laps), t_acc = lap_total(&acc_laps);
+    printf("\nspeedup %lu.%01lux\n", (unsigned long)(t_sw / t_acc),
+           (unsigned long)(t_sw * 10 / t_acc % 10));
 
     printf(errors ? "FAIL\n" : "PASS\n");
     return 0;

@@ -6,9 +6,8 @@
 // An acc_tiles_t says where tile (r, c) is:  base + r * row_step + c * col_step  (in words).
 // Swapping row_step and col_step gives the tiles of the transposed grid.
 //
-// Two ways to use it:
-//   acc_gemm()        one call does everything (pack, build, run, unpack); simple, slow
-//   building blocks   pack/build once, then only acc_run() per input (main.c)
+// Use: pack constant matrices and build the programs once, then per input only pack the
+// input, acc_run() the programs and unpack what the CPU needs (see main.c).
 #pragma once
 #include <stdint.h>
 
@@ -32,7 +31,6 @@ typedef struct {
 #define ACC_GEMM_INSTS(mt, kt, nt)   ((mt) * (nt) * (3 * (kt) + 2) + 1)
 #define ACC_GEMM_BLOCKS(mt, kt, nt)  ((ACC_GEMM_INSTS(mt, kt, nt) + ACC_BLOCK_INSTS - 1) / ACC_BLOCK_INSTS)
 
-// ---------------- building blocks ----------------
 // Row-major int8 matrix -> tiles. For out = A . B^T:
 //   acc_pack_a:  tile (i, kb) = block of a as it is          (a is [m][k])
 //   acc_pack_b:  tile (j, kb) = block of b, transposed       (b is [n][k])
@@ -51,22 +49,6 @@ int acc_build_gemm(acc_prog_t *prog, acc_tiles_t a, acc_tiles_t b, acc_tiles_t o
 // Run a built program and wait. Returns 0, or -1 on accelerator error or timeout.
 int acc_run(const acc_prog_t *prog);
 
-// ---------------- all in one ----------------
-#define ACC_MAX_M  16
-#define ACC_MAX_N  64
-#define ACC_MAX_K  64
-
-// out = A . B^T, the same as gemm() in model/attn_int8.py.
-//   a  [m][k] int8, row-major;  b  [n][k] int8, row-major (for example W[out][in])
-//   m, n, k   multiples of 4, at most ACC_MAX_M / N / K
-//   out_i8 != NULL:  out_i8[m][n]  = REQUANT(sum, mult, shift)   (zero point 0, no ReLU)
-//   out_i8 == NULL:  out_i32[m][n] = sum                          (int32)
-// Returns 0, or -1 if the sizes are wrong, the accelerator reports an error or times out.
-int acc_gemm(const int8_t *a, const int8_t *b, int m, int k, int n,
-             uint32_t mult, int shift, int8_t *out_i8, int32_t *out_i32);
-
-// Statistics of the last acc_run / acc_gemm call
-extern uint32_t acc_n_insts;   // instructions in the program (with HALT)
-extern uint32_t acc_n_blocks;  // 32-word blocks, chained with FETCH
+// Statistics of the last acc_run call
 extern uint32_t acc_n_polls;   // STATUS reads until done
-extern uint32_t acc_cyc_pack, acc_cyc_build, acc_cyc_run, acc_cyc_unpack;   // clock cycles
+extern uint32_t acc_cyc_run;   // clock cycles from start to done

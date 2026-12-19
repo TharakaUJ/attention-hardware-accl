@@ -19,8 +19,7 @@ enum { OP_HALT, OP_LOAD_ACT, OP_LOAD_WGT, OP_GEMM, OP_STORE, OP_FETCH, OP_REQUAN
 
 #define T ACC_T
 
-uint32_t acc_n_insts, acc_n_blocks, acc_n_polls;
-uint32_t acc_cyc_pack, acc_cyc_build, acc_cyc_run, acc_cyc_unpack;
+uint32_t acc_n_polls, acc_cyc_run;
 
 static uint32_t addr(const void *p) { return (uint32_t)(uintptr_t)p; }
 
@@ -168,46 +167,6 @@ int acc_run(const acc_prog_t *prog)
         acc_n_polls++;
     } while (!(status & 2) && acc_n_polls < 50000000);
     barrier();
-    acc_cyc_run  = cycles() - t0;
-    acc_n_insts  = prog->n_insts;
-    acc_n_blocks = prog->n_blocks;
+    acc_cyc_run = cycles() - t0;
     return (status & 2) && !(status & 4) ? 0 : -1;
-}
-
-// ---------------- all in one ----------------
-static uint32_t gemm_blocks[ACC_GEMM_BLOCKS(ACC_MAX_M / T, ACC_MAX_K / T, ACC_MAX_N / T)][ACC_BLOCK_WORDS];
-static uint32_t a_tiles[(ACC_MAX_M / T) * (ACC_MAX_K / T)][T];
-static uint32_t b_tiles[(ACC_MAX_N / T) * (ACC_MAX_K / T)][T];
-static uint32_t out_tiles[(ACC_MAX_M / T) * (ACC_MAX_N / T)][T * T];  // STORE_Q uses 4 words
-
-int acc_gemm(const int8_t *a, const int8_t *b, int m, int k, int n,
-             uint32_t mult, int shift, int8_t *out_i8, int32_t *out_i32)
-{
-    if (m <= 0 || k <= 0 || n <= 0 || m % T || k % T || n % T ||
-        m > ACC_MAX_M || k > ACC_MAX_K || n > ACC_MAX_N)
-        return -1;
-
-    // tiles one after another: A and B along k, the output tiles along n
-    acc_tiles_t at = { a_tiles[0], (k / T) * T, T };
-    acc_tiles_t bt = { b_tiles[0], (k / T) * T, T };
-    acc_tiles_t ot = { out_tiles[0], (n / T) * T * T, T * T };
-    acc_prog_t prog = { gemm_blocks, ACC_GEMM_BLOCKS(ACC_MAX_M / T, ACC_MAX_K / T, ACC_MAX_N / T),
-                        0, 0, 0 };
-
-    uint32_t t0 = cycles();
-    acc_pack_a(a, m, k, at);
-    acc_pack_b(b, n, k, bt);
-    uint32_t t1 = cycles();
-    if (acc_build_gemm(&prog, at, bt, ot, m / T, k / T, n / T, out_i8 != 0, mult, shift))
-        return -1;
-    uint32_t t2 = cycles();
-    if (acc_run(&prog))
-        return -1;
-    uint32_t t3 = cycles();
-    if (out_i8) acc_unpack_i8(ot, m, n, out_i8);
-    else        acc_unpack_i32(ot, m, n, out_i32);
-    acc_cyc_pack   = t1 - t0;
-    acc_cyc_build  = t2 - t1;
-    acc_cyc_unpack = cycles() - t3;
-    return 0;
 }

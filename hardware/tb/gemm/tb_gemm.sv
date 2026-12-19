@@ -9,10 +9,9 @@
 //   * result = act * weight, signed
 //   * a one-cycle write_en pulse per bus word loads a tile buffer
 //   * results are valid as soon as busy falls
-module tb_gemm;
+module tb_gemm #(parameter int N = 4);
     localparam int DW             = 8;
     localparam int BUS_WIDTH      = 32;
-    localparam int N              = 4;
     localparam int TIMEOUT        = 20 * N * N;
     localparam int ELEMS_PER_WORD = BUS_WIDTH / DW;
     localparam int NUM_WORDS      = (N * N * DW) / BUS_WIDTH;
@@ -148,7 +147,7 @@ module tb_gemm;
         // identity * B: easiest case for spotting ordering or timing errors
         reset_dut();
         for (int i = 0; i < N*N; i++) begin
-            A[i] = (i / N == i % N); B[i] = i + 1;
+            A[i] = (i / N == i % N); B[i] = i % 100 + 1;   // stays in int8 for N = 16
         end
         run_case("identity");
 

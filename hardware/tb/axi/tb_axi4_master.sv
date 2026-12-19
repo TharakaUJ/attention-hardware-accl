@@ -7,7 +7,7 @@ module tb_axi4_master;
 
     logic cmd_valid = 0, cmd_ready, cmd_write = 0, cmd_done, cmd_error;
     logic [31:0] cmd_addr = '0;
-    logic [7:0]  cmd_index = '0, cmd_words = '0;
+    logic [15:0] cmd_index = '0, cmd_words = '0;
     logic [WS-1:0][31:0] write_bus;
     logic [WS-1:0] write_en;
     logic [RS-1:0][31:0] read_bus;
@@ -139,7 +139,7 @@ module tb_axi4_master;
         @(negedge ACLK);
         check("cmd_ready", cmd_ready, 1);
         strobes = 0; bursts = 0;
-        cmd_write = wr; cmd_addr = a; cmd_index = 8'(idx); cmd_words = 8'(n);
+        cmd_write = wr; cmd_addr = a; cmd_index = 16'(idx); cmd_words = 16'(n);
         cmd_valid = 1;
         @(negedge ACLK);
         cmd_valid = 0;

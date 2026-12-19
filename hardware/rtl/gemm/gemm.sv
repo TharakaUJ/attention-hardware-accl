@@ -23,8 +23,8 @@ module gemm #(
 );
 
     initial begin
-        if (BUFFER_LENGTH * DATA_WIDTH != BUS_WIDTH)
-            $fatal(1, "weight transpose needs exactly one bus word per row");
+        if ((BUFFER_LENGTH * DATA_WIDTH) % BUS_WIDTH != 0)
+            $fatal(1, "a tile row must be a whole number of bus words");
         if (ARRAY_HEIGHT != ARRAY_WIDTH || BUFFER_HEIGHT != ARRAY_HEIGHT || BUFFER_LENGTH != ARRAY_WIDTH)
             $fatal(1, "gemm supports only square arrays with matching tile buffers");
         if ((BUFFER_HEIGHT * BUFFER_LENGTH * DATA_WIDTH) % BUS_WIDTH != 0)

@@ -1,7 +1,7 @@
 
 `timescale 1ns/1ps
 
-module tb_systolic_pe;
+module tb_pe;
 
     logic clk = 0;
     logic rst_n = 0;

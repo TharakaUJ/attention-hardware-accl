@@ -1,0 +1,35 @@
+# generated 2026-12-19 17:08 by hardware/scripts/reports.sh
+
+testbench                  simulator  result
+accelerator                iverilog   PASS
+attn16                     iverilog   PASS
+axi4_lite_slave            iverilog   PASS
+axi4_master                iverilog   PASS
+gemm16                     iverilog   ALL TESTS PASSED
+gemm                       iverilog   ALL TESTS PASSED
+pe                         iverilog   PE TEST PASSED: psum = 26
+quantizer                  iverilog   PASS
+results_buffer             iverilog   ALL RESULTS BUFFER TESTS PASSED
+softmax16                  iverilog   PASS: 244 tests, 143 cycles each
+softmax                    iverilog   PASS: 61 tests, 572 cycles each
+systolic_array             iverilog   SYSTOLIC ARRAY TEST PASSED
+tile_buffer16              iverilog   ALL TESTS PASSED
+tile_buffer                iverilog   ALL TESTS PASSED
+tile_q                     iverilog   PASS
+unified_memory_interface   iverilog   PASS
+accelerator                verilator  PASS
+attn16                     verilator  PASS
+axi4_lite_slave            verilator  PASS
+axi4_master                verilator  PASS
+gemm16                     verilator  ALL TESTS PASSED
+gemm                       verilator  ALL TESTS PASSED
+pe                         verilator  PE TEST PASSED: psum = 26
+quantizer                  verilator  PASS
+results_buffer             verilator  ALL RESULTS BUFFER TESTS PASSED
+softmax16                  verilator  PASS: 244 tests, 143 cycles each
+softmax                    verilator  PASS: 61 tests, 572 cycles each
+systolic_array             verilator  SYSTOLIC ARRAY TEST PASSED
+tile_buffer16              verilator  ALL TESTS PASSED
+tile_buffer                verilator  ALL TESTS PASSED
+tile_q                     verilator  PASS
+unified_memory_interface   verilator  PASS

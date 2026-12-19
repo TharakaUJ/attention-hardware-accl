@@ -43,6 +43,7 @@ add_instance sysid altera_avalon_sysid_qsys
 set_instance_parameter_value sysid id 0x41545431          ;# "ATT1"
 
 add_instance acc accelerator
+set_instance_parameter_value acc ARRAY_SIZE 16             ;# 16 x 16 systolic array
 
 # ---------------- clocks and resets ----------------
 foreach sink {cpu.clk ram.clk1 jtag.clk sysid.clk acc.clock} {

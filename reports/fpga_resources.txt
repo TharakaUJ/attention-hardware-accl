@@ -1,0 +1,34 @@
+# generated 2026-12-19 17:09 by hardware/scripts/reports.sh
+
+DE2-115 (Cyclone IV E EP4CE115F29C7): Nios V/m + 256 KB RAM + 16 x 16 accelerator
+
+Fitter Status : Successful - Sat Dec 19 16:40:48 2026
+Quartus Prime Version : 25.1std.0 Build 1129 10/21/2025 SC Lite Edition
+Revision Name : soc
+Top-level Entity Name : de2_115_top
+Family : Cyclone IV E
+Device : EP4CE115F29C7
+Timing Models : Final
+Total logic elements : 55,855 / 114,480 ( 49 % )
+    Total combinational functions : 44,097 / 114,480 ( 39 % )
+    Dedicated logic registers : 37,973 / 114,480 ( 33 % )
+Total registers : 37973
+Total pins : 3 / 529 ( < 1 % )
+Total virtual pins : 0
+Total memory bits : 2,105,984 / 3,981,312 ( 53 % )
+Embedded Multiplier 9-bit elements : 298 / 532 ( 56 % )
+Total PLLs : 0 / 4 ( 0 % )
+
+Accelerator modules (logic cells, registers, memory bits, 9-bit multipliers):
+  |accelerator:u_acc|                      LC 49977(0)        regs 34928(0)      mem 4096   mult 298
+  |axi4_lite_slave:u_axil|                 LC 110(110)        regs 100(100)      mem 0      mult 0
+  |axi4_master:u_axim|                     LC 13102(13102)    regs 5798(5798)    mem 0      mult 0
+  |controller:u_ctrl|                      LC 182(182)        regs 108(108)      mem 0      mult 0
+  |gemm:u_gemm|                            LC 30374(13)       regs 24351(9)      mem 0      mult 256
+  |results_buffer:results_buffer_inst|     LC 8192(8192)      regs 8192(8192)    mem 0      mult 0
+  |systolic_array:systolic_array_inst|     LC 12184(0)        regs 11791(0)      mem 0      mult 256
+  |tile_buffer:tile_buffer_inst_act|       LC 4895(4895)      regs 2183(2183)    mem 0      mult 0
+  |tile_buffer:tile_buffer_inst_weight|    LC 5115(5115)      regs 2176(2176)    mem 0      mult 0
+  |instruction_buffer:u_inst|              LC 977(977)        regs 859(859)      mem 0      mult 0
+  |quantizer:u_quant|                      LC 10867(10683)    regs 2582(2582)    mem 0      mult 32
+  |softmax:u_sm|                           LC 1972(1939)      regs 1130(1130)    mem 4096   mult 10

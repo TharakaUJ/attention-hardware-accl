@@ -7,7 +7,8 @@ module tb_accelerator;
 
     localparam logic [3:0] OP_HALT = 0, OP_LOAD_ACT = 1, OP_LOAD_WGT = 2,
                            OP_GEMM = 3, OP_STORE = 4, OP_FETCH = 5,
-                           OP_REQUANT = 6, OP_STORE_Q = 7;
+                           OP_REQUANT = 6, OP_STORE_Q = 7,
+                           OP_LOAD_SM = 8, OP_SOFTMAX = 9, OP_STORE_P = 10;
 
     logic ACLK = 0, ARESETN = 0;
     always #5 ACLK = ~ACLK;
@@ -202,6 +203,27 @@ module tb_accelerator;
         return s;
     endfunction
 
+    task automatic emit_sm(logic [5:0] shift, logic [31:0] mult);
+        mem[pw]     = {OP_SOFTMAX, 22'b0, shift};
+        mem[pw + 1] = mult;
+        pw += 2;
+    endtask
+
+    // softmax vectors from model/gen_softmax.py: count, then per test
+    // multiplier, shift, 64 S words, 16 expected P words
+    localparam int SM_PER_TEST = 2 + 64 + 16;
+    logic [31:0] smv [1 + 100 * SM_PER_TEST];
+
+    task automatic put_sm(int word_addr, int t);
+        for (int i = 0; i < 64; i++) mem[word_addr + i] = smv[1 + t * SM_PER_TEST + 2 + i];
+    endtask
+
+    task automatic check_p(int word_addr, int t, string name);
+        for (int i = 0; i < 16; i++)
+            check($sformatf("%s P word %0d", name, i), mem[word_addr + i],
+                  smv[1 + t * SM_PER_TEST + 2 + 64 + i]);
+    endtask
+
     // ---------------- running a job ----------------
     logic [31:0] st;
     int polls_u;
@@ -242,6 +264,7 @@ module tb_accelerator;
     localparam int PROG1 = 'h000, PROG2 = 'h040, PROG_ERR = 'h080;
     localparam int A0 = 'h100, B0 = 'h110, A1 = 'h120, B1 = 'h130, A2 = 'h140, B2 = 'h150;
     localparam int C1 = 'h200, C2 = 'h220, Q1 = 'h300, Q2 = 'h310;
+    localparam int SM_S0 = 'h400, SM_S1 = 'h440, SM_P0 = 'h480, SM_P1 = 'h4a0;
     localparam logic [31:0] SENT = 32'hDEAD_0000;
 
     task automatic clear_mem();
@@ -459,6 +482,25 @@ module tb_accelerator;
         run_job(PROG1, 12, 0, "after_store_q_error");
         model_rq(0, 1, -1, 0, rq_m, rq_sh, rq_zp, rq_rl);
         check_q(Q1, "recovered");
+
+        // softmax: two tile rows in one program (a trained one and a random one)
+        $readmemh("tb/vectors/softmax/tests.hex", smv);
+        clear_mem();
+        put_sm(SM_S0, 0); put_sm(SM_S1, 30);
+        pw = PROG1;
+        emit(OP_LOAD_SM, 0, 0, SM_S0);
+        emit_sm(6'(smv[1 + 0 * SM_PER_TEST + 1]), smv[1 + 0 * SM_PER_TEST]);
+        emit(OP_STORE_P, 0, 0, SM_P0);
+        emit(OP_LOAD_SM, 0, 0, SM_S1);
+        emit_sm(6'(smv[1 + 30 * SM_PER_TEST + 1]), smv[1 + 30 * SM_PER_TEST]);
+        emit(OP_STORE_P, 0, 0, SM_P1);
+        emit(OP_HALT,    0, 0, 0);
+        run_job(PROG1, 14, 0, "softmax");
+        check_p(SM_P0, 0, "softmax row 0");
+        check_p(SM_P1, 30, "softmax row 1");
+        check("softmax no write past P", mem[SM_P0 + 16], SENT + SM_P0 + 16);
+        clear_mem(); pw = PROG_ERR; emit_sm(63, 32'd1); emit(OP_HALT, 0, 0, 0);
+        run_job(PROG_ERR, 4, 1, "softmax_shift63", 0);
 
         if (errors == 0) $display("PASS");
         else $fatal(1, "%0d errors", errors);

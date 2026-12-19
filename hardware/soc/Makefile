@@ -6,9 +6,11 @@
 #   make sof        compile the DE2-115 FPGA image (build/soc/output_files/soc.sof)
 #   make program    load the .sof into the FPGA over the USB-Blaster
 #   make bsp        Nios V HAL board support package from the .sopcinfo
-#   make app        compile the C program APP (default tile_q, sources in sw/APP)
+#   make app        compile the C program APP (default attention, sources in sw/APP)
 #   make download   download the app into the running FPGA (starts it)
 #   make run        program the FPGA, download the app and open the JTAG UART terminal
+#   make demo       the full attention demo: program, run, show the board output and quit
+#   make reports    accuracy, simulation, FPGA resources / timing and the board demo -> reports/
 #   make shell      open niosv-shell (interactive shell with the Nios V tools on PATH)
 #   make clean      remove build/soc
 #
@@ -49,17 +51,19 @@ IP_SRCS := $(addprefix $(HW)/,$(shell grep -v '^\s*$$' $(HW)/ip/accelerator.f)) 
 SOF      := $(BUILD)/output_files/soc.sof
 CABLE    ?= USB-Blaster
 
-APP      ?= tile_q
+APP      ?= attention
+# how long the demo terminal stays open (seconds)
+DEMO_SECS ?= 20
 BSP_DIR  := $(BUILD)/bsp
 APP_DIR  := $(BUILD)/app/$(APP)
 APP_SRCS := $(wildcard sw/$(APP)/*.c sw/$(APP)/*.h)
 ELF      := $(APP_DIR)/build/$(APP).elf
 
-.PHONY: all ip qsys generate sof program bsp app download run shell clean help
+.PHONY: all ip qsys generate sof program bsp app download run demo reports shell clean help
 all: sof app
 
 help:
-	@sed -n '3,15p' Makefile
+	@sed -n '3,17p' Makefile
 
 # ---------------- accelerator component ----------------
 $(IP_DIR)/accelerator_ip_hw.tcl: $(IP_SRCS) $(HW)/ip/accelerator.f
@@ -119,6 +123,15 @@ download: $(ELF)
 # Load the FPGA, download the program, show its output
 run: program download
 	juart-terminal
+
+# The demo: software baseline and the accelerator on every test case, each checked
+# against the Python model, with cycle counts (sw/attention/main.c)
+demo: program
+	$(MAKE) download APP=attention
+	juart-terminal --quiet --quit-after=$(DEMO_SECS)
+
+reports: $(SOF)
+	$(HW)/scripts/reports.sh board
 
 shell:
 	$(NIOSV_BIN)niosv-shell

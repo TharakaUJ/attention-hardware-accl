@@ -20,6 +20,7 @@ _Static_assert(SOFTMAX_EXP_FRAC == SM_EXP_FRAC && SOFTMAX_RECIP_SHIFT == SM_RECI
 
 #define N   ATTN_N                    // 16 tokens
 #define D   ATTN_D                    // 64 features
+_Static_assert(N == ACC_SM_COLS, "the softmax unit is built for rows of ACC_SM_COLS");
 #define NT  (N / ACC_T)               // 4 tiles
 #define DT  (D / ACC_T)               // 16 tiles
 
@@ -135,8 +136,10 @@ PROG(prog_kt, DT, DT, NT);            // K^T = Wk X^T
 PROG(prog_v,  NT, DT, DT);            // V   = X Wv^T
 PROG(prog_s,  NT, DT, NT);            // S   = Q K^T
 PROG(prog_o,  NT, NT, DT);            // O   = P V
+static uint32_t prog_p_blocks[ACC_SM_BLOCKS(NT)][ACC_BLOCK_WORDS];
+static acc_prog_t prog_p = { prog_p_blocks, ACC_SM_BLOCKS(NT), 0, 0, 0 };   // P = softmax(S)
 
-// Once: pack the weights, build the five programs
+// Once: pack the weights, build the six programs
 static int setup(void)
 {
     uint32_t t0 = cycles();
@@ -149,15 +152,16 @@ static int setup(void)
     err |= acc_build_gemm(&prog_kt, WK_A, X_B,    KT_T, DT, DT, NT, 1, ATTN_K_MULT, ATTN_K_SHIFT);
     err |= acc_build_gemm(&prog_v,  X_A,  WV_B,   V_T,  NT, DT, DT, 1, ATTN_V_MULT, ATTN_V_SHIFT);
     err |= acc_build_gemm(&prog_s,  Q_T,  K_AS_B, S_T,  NT, DT, NT, 0, 0, 0);
+    err |= acc_build_softmax(&prog_p, S_T, P_A, NT, SM_MULT, SM_SHIFT);
     err |= acc_build_gemm(&prog_o,  P_A,  V_AS_B, O_T,  NT, NT, DT, 1, ATTN_O_MULT, ATTN_O_SHIFT);
     uint32_t t2 = cycles();
 
-    const acc_prog_t *progs[] = { &prog_q, &prog_kt, &prog_v, &prog_s, &prog_o };
-    const char *names[] = { "Q", "K^T", "V", "S", "O" };
+    const acc_prog_t *progs[] = { &prog_q, &prog_kt, &prog_v, &prog_s, &prog_p, &prog_o };
+    const char *names[] = { "Q", "K^T", "V", "S", "P", "O" };
     uint32_t bytes = 0;
     printf("\nsetup (once): pack weights %lu cycles, build programs %lu cycles\n",
            (unsigned long)(t1 - t0), (unsigned long)(t2 - t1));
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < 6; i++) {
         printf("  program %-4s %5lu instructions, %3lu blocks\n", names[i],
                (unsigned long)progs[i]->n_insts, (unsigned long)progs[i]->n_blocks);
         bytes += progs[i]->max_blocks * ACC_BLOCK_WORDS * 4;
@@ -166,7 +170,7 @@ static int setup(void)
     return err;
 }
 
-// Per input: pack X, run the programs, softmax on the Nios
+// Per input: pack X, run the programs, unpack O
 static laps_t acc_laps;
 
 static int attention_acc(void)
@@ -181,18 +185,15 @@ static int attention_acc(void)
     err |= acc_run(&prog_kt);  lap(l, "K^T", acc_cyc_run);
     err |= acc_run(&prog_v);   lap(l, "V", acc_cyc_run);
     err |= acc_run(&prog_s);   lap(l, "S", acc_cyc_run);
-    acc_unpack_i32(S_T, N, N, &s[0][0]);
-    lap(l, "unpack S", 0);
-    softmax_rows(&s[0][0], N, N, SM_MULT, SM_SHIFT, sm_exp_table, &p[0][0]);
-    lap(l, "softmax", 0);
-    acc_pack_a(&p[0][0], N, N, P_A);
-    lap(l, "pack P", 0);
+    err |= acc_run(&prog_p);   lap(l, "softmax", acc_cyc_run);
     err |= acc_run(&prog_o);   lap(l, "O", acc_cyc_run);
     acc_unpack_i8(O_T, N, D, &o[0][0]);
     lap(l, "unpack O", 0);
 
-    // only for checking (not timed): Q, K, V back to row-major
+    // only for checking (not timed): Q, K, V, S, P back to row-major
     static int8_t kt[D][N];
+    acc_unpack_i32(S_T, N, N, &s[0][0]);
+    acc_unpack_i8(P_A, N, N, &p[0][0]);
     acc_unpack_i8(Q_T, N, D, &q[0][0]);
     acc_unpack_i8(KT_T, D, N, &kt[0][0]);
     for (int i = 0; i < N; i++)

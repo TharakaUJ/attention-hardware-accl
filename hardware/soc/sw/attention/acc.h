@@ -46,6 +46,19 @@ void acc_unpack_i32(acc_tiles_t t, int m, int n, int32_t *out);
 int acc_build_gemm(acc_prog_t *prog, acc_tiles_t a, acc_tiles_t b, acc_tiles_t out,
                    int mt, int kt, int nt, int requant, uint32_t mult, int shift);
 
+// Softmax unit (LOAD_SM / SOFTMAX / STORE_P): one tile row of S at a time, rows of
+// ACC_SM_COLS values (the hardware parameter SM_COLS).
+#define ACC_SM_COLS  16
+#define ACC_SM_BLOCKS(tile_rows)  ((3 * (tile_rows) + 1 + ACC_BLOCK_INSTS - 1) / ACC_BLOCK_INSTS)
+
+// Write the program for P = softmax(S), row by row (softmax_fixed in attn_int8.py):
+//   s  tile_rows x ACC_SM_COLS/4 int32 tiles; the tiles of a tile row must follow each
+//      other (col_step 16), as LOAD_SM reads them in one piece
+//   p  the same grid of int8 tiles (col_step 4), written by STORE_P
+// Returns 0, or -1 if the layout does not fit the unit or the program does not fit.
+int acc_build_softmax(acc_prog_t *prog, acc_tiles_t s, acc_tiles_t p, int tile_rows,
+                      uint32_t mult, int shift);
+
 // Run a built program and wait. Returns 0, or -1 on accelerator error or timeout.
 int acc_run(const acc_prog_t *prog);
 

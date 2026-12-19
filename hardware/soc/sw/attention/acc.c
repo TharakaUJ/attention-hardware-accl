@@ -15,7 +15,8 @@
 // ---------------- instructions (hardware/rtl/controller/controller.sv) ----------------
 // word0: [31:28] opcode, [27] acc flag, low bits: FETCH length / REQUANT shift
 // word1: byte address, or the REQUANT multiplier
-enum { OP_HALT, OP_LOAD_ACT, OP_LOAD_WGT, OP_GEMM, OP_STORE, OP_FETCH, OP_REQUANT, OP_STORE_Q };
+enum { OP_HALT, OP_LOAD_ACT, OP_LOAD_WGT, OP_GEMM, OP_STORE, OP_FETCH, OP_REQUANT, OP_STORE_Q,
+       OP_LOAD_SM, OP_SOFTMAX, OP_STORE_P };
 
 #define T ACC_T
 
@@ -113,25 +114,33 @@ static void emit(uint32_t op, uint32_t flag27, uint32_t low, uint32_t w1)
     cur->n_insts++;
 }
 
-// Fill in the FETCH lengths. Every block but the last is full: 15 instructions + FETCH
-// = 32 words. The last has cur_slot instructions and no FETCH.
-static void finish_program(void)
+static void begin_program(acc_prog_t *prog)
 {
+    cur = prog;
+    cur_block = cur_slot = 0;
+    overflow = 0;
+    prog->n_insts = 0;
+}
+
+// HALT, then fill in the FETCH lengths. Every block but the last is full: 15 instructions
+// + FETCH = 32 words. The last has cur_slot instructions and no FETCH.
+static int end_program(void)
+{
+    emit(OP_HALT, 0, 0, 0);
+    if (overflow) return -1;
     uint32_t last_len = 2 * cur_slot;
     for (uint32_t b = 0; b < cur_block; b++)
         cur->blocks[b][2 * ACC_BLOCK_INSTS] |= (b + 1 == cur_block) ? last_len : ACC_BLOCK_WORDS;
     cur->n_blocks  = cur_block + 1;
     cur->first_len = cur_block == 0 ? last_len : ACC_BLOCK_WORDS;
+    return 0;
 }
 
 int acc_build_gemm(acc_prog_t *prog, acc_tiles_t a, acc_tiles_t b, acc_tiles_t out,
                    int mt, int kt, int nt, int requant, uint32_t mult, int shift)
 {
     if (shift < 0 || shift > 62 || prog->max_blocks == 0) return -1;
-    cur = prog;
-    cur_block = cur_slot = 0;
-    overflow = 0;
-    prog->n_insts = 0;
+    begin_program(prog);
     for (int i = 0; i < mt; i++)
         for (int j = 0; j < nt; j++) {
             for (int kb = 0; kb < kt; kb++) {
@@ -146,10 +155,22 @@ int acc_build_gemm(acc_prog_t *prog, acc_tiles_t a, acc_tiles_t b, acc_tiles_t o
                 emit(OP_STORE, 0, 0, addr(tile(out, i, j)));
             }
         }
-    emit(OP_HALT, 0, 0, 0);
-    if (overflow) return -1;
-    finish_program();
-    return 0;
+    return end_program();
+}
+
+int acc_build_softmax(acc_prog_t *prog, acc_tiles_t s, acc_tiles_t p, int tile_rows,
+                      uint32_t mult, int shift)
+{
+    if (s.col_step != T * T || p.col_step != T || shift < 0 || shift > 62 ||
+        prog->max_blocks == 0)
+        return -1;
+    begin_program(prog);
+    for (int i = 0; i < tile_rows; i++) {
+        emit(OP_LOAD_SM, 0, 0, addr(tile(s, i, 0)));     // ACC_SM_COLS/4 int32 tiles
+        emit(OP_SOFTMAX, 0, (uint32_t)shift, mult);
+        emit(OP_STORE_P, 0, 0, addr(tile(p, i, 0)));     // ACC_SM_COLS/4 int8 tiles
+    }
+    return end_program();
 }
 
 // ---------------- run ----------------

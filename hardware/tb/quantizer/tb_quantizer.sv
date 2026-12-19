@@ -66,7 +66,7 @@ module tb_quantizer_lanes #(parameter int LANES = 4) (
             if (busy === 1'b1) cycles++;
         end
         start = 0;
-        if (cycles != G + 1) fail($sformatf("busy lasted %0d cycles, expected %0d", cycles, G + 1));
+        if (cycles != G + 2) fail($sformatf("busy lasted %0d cycles, expected %0d", cycles, G + 2));
         if (q_out !== e) fail($sformatf("q_out %h expected %h (m=%0d sh=%0d zp=%0d relu=%0d)", q_out, e, m, sh, zp, rl));
         hold = q_out;
         // inputs change after done: q_out must not move

@@ -45,3 +45,7 @@ python_scripts/*
 **/cache/
 **/checkpoints/
 **/logs/
+# Personal / session notes and Claude Code files
+notes/
+CLAUDE.md
+.claude/

@@ -6,10 +6,13 @@
 #   make sof        compile the DE2-115 FPGA image (build/soc/output_files/soc.sof)
 #   make program    load the .sof into the FPGA over the USB-Blaster
 #   make bsp        Nios V HAL board support package from the .sopcinfo
-#   make app        compile the C program APP (default attention, sources in sw/APP)
+#   make app        compile the C program APP (default attention, sources in sw/APP;
+#                   APP=mnist classifies handwritten digits)
 #   make download   download the app into the running FPGA (starts it)
 #   make run        program the FPGA, download the app and open the JTAG UART terminal
-#   make demo       the full attention demo: program, run, show the board output and quit
+#   make demo       program the FPGA, run APP, show the board output and quit
+#                   (make demo APP=mnist: handwritten digits)
+#   make gui        program the FPGA, run sw/mnist_live and open the digit GUI in the browser
 #   make reports    accuracy, simulation, FPGA resources / timing and the board demo -> reports/
 #   make shell      open niosv-shell (interactive shell with the Nios V tools on PATH)
 #   make clean      remove build/soc
@@ -56,14 +59,24 @@ APP      ?= attention
 DEMO_SECS ?= 20
 BSP_DIR  := $(BUILD)/bsp
 APP_DIR  := $(BUILD)/app/$(APP)
-APP_SRCS := $(wildcard sw/$(APP)/*.c sw/$(APP)/*.h)
+# Sources an app shares with another app, and their include directory
+SHARED_mnist := sw/attention/acc.c sw/attention/attn.c
+INCS_mnist   := sw/attention
+SHARED_mnist_live := $(SHARED_mnist) sw/mnist/vit.c
+INCS_mnist_live   := sw/attention sw/mnist
+comma := ,
+empty :=
+space := $(empty) $(empty)
+APP_SRCS := $(wildcard sw/$(APP)/*.c sw/$(APP)/*.h) $(SHARED_$(APP)) \
+            $(foreach d,$(INCS_$(APP)),$(wildcard $(d)/*.h))
+NIOSV_SRCS := $(subst $(space),$(comma),$(abspath sw/$(APP) $(SHARED_$(APP))))
 ELF      := $(APP_DIR)/build/$(APP).elf
 
-.PHONY: all ip qsys generate sof program bsp app download run demo reports shell clean help
+.PHONY: all ip qsys generate sof program bsp app download run demo gui reports shell clean help
 all: sof app
 
 help:
-	@sed -n '3,17p' Makefile
+	@sed -n '3,20p' Makefile
 
 # ---------------- accelerator component ----------------
 $(IP_DIR)/accelerator_ip_hw.tcl: $(IP_SRCS) $(HW)/ip/accelerator.f
@@ -111,7 +124,8 @@ bsp: $(BSP_DIR)/settings.bsp
 $(ELF): $(BSP_DIR)/settings.bsp $(APP_SRCS)
 	rm -rf $(APP_DIR)
 	$(NIOSV_BIN)niosv-app --bsp-dir=$(BSP_DIR) --app-dir=$(APP_DIR) \
-		--srcs=$(CURDIR)/sw/$(APP) --elf-name=$(APP).elf
+		--srcs=$(NIOSV_SRCS) --elf-name=$(APP).elf \
+		$(if $(INCS_$(APP)),--incs=$(subst $(space),$(comma),$(abspath $(INCS_$(APP)))))
 	cmake -S $(APP_DIR) -B $(APP_DIR)/build -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Release
 	$(MAKE) -C $(APP_DIR)/build
 app: $(ELF)
@@ -127,8 +141,14 @@ run: program download
 # The demo: software baseline and the accelerator on every test case, each checked
 # against the Python model, with cycle counts (sw/attention/main.c)
 demo: program
-	$(MAKE) download APP=attention
+	$(MAKE) download APP=$(APP)
 	juart-terminal --quiet --quit-after=$(DEMO_SECS)
+
+# Draw a digit (or pick an MNIST test image) in the browser; the board classifies it
+# (sw/mnist_live, gui/mnist_gui.py; the PC talks to the board through juart-terminal)
+gui: program
+	$(MAKE) download APP=mnist_live
+	python3 gui/mnist_gui.py
 
 reports: $(SOF)
 	$(HW)/scripts/reports.sh board

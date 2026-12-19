@@ -1,9 +1,9 @@
-# generated 2026-12-19 17:09 by hardware/scripts/reports.sh
+# generated 2026-12-19 17:39 by hardware/scripts/reports.sh
 
 attention accelerator demo: 16 x 16 tokens x 64 features, 8 test cases
 software    case 0 (trained 0): Q K V S P O vs Python, 0 mismatches
 
-setup (once): pack weights 191675 cycles, build programs 41410 cycles
+setup (once): pack weights 191669 cycles, build programs 41488 cycles
   program Q       57 instructions,   4 blocks
   program K^T     57 instructions,   4 blocks
   program V       57 instructions,   4 blocks
@@ -11,35 +11,35 @@ setup (once): pack weights 191675 cycles, build programs 41410 cycles
   program P       49 instructions,   4 blocks
   program O       21 instructions,   2 blocks
   program memory 2432 bytes
-accelerator case 0 (trained 0): Q K V S P O vs Python, 0 mismatches, 56241 cycles
-accelerator case 1 (trained 1): Q K V S P O vs Python, 0 mismatches, 55814 cycles
-accelerator case 2 (trained 2): Q K V S P O vs Python, 0 mismatches, 55399 cycles
-accelerator case 3 (trained 3): Q K V S P O vs Python, 0 mismatches, 55390 cycles
-accelerator case 4 (trained 4): Q K V S P O vs Python, 0 mismatches, 55808 cycles
-accelerator case 5 (random 0 ): Q K V S P O vs Python, 0 mismatches, 55814 cycles
-accelerator case 6 (random 1 ): Q K V S P O vs Python, 0 mismatches, 55391 cycles
-accelerator case 7 (random 2 ): Q K V S P O vs Python, 0 mismatches, 56233 cycles
+accelerator case 0 (trained 0): Q K V S P O vs Python, 0 mismatches, 56074 cycles
+accelerator case 1 (trained 1): Q K V S P O vs Python, 0 mismatches, 55644 cycles
+accelerator case 2 (trained 2): Q K V S P O vs Python, 0 mismatches, 55223 cycles
+accelerator case 3 (trained 3): Q K V S P O vs Python, 0 mismatches, 55217 cycles
+accelerator case 4 (trained 4): Q K V S P O vs Python, 0 mismatches, 55648 cycles
+accelerator case 5 (random 0 ): Q K V S P O vs Python, 0 mismatches, 55648 cycles
+accelerator case 6 (random 1 ): Q K V S P O vs Python, 0 mismatches, 55340 cycles
+accelerator case 7 (random 2 ): Q K V S P O vs Python, 0 mismatches, 56068 cycles
 
 software, case 0 (clock cycles, 50 MHz)          accelerator busy
-  Q            18311629
-  K            18340918
-  V            18497697
-  S             4285421
-  softmax        354034
-  V^T             19977
-  O             5712437
-  total        65522113            0   = 1310442 us
+  Q            18311643
+  K            18340913
+  V            18497663
+  S             4285404
+  softmax        353174
+  V^T             19979
+  O             5713267
+  total        65522043            0   = 1310440 us
 
 accelerator, last case (clock cycles, 50 MHz)          accelerator busy
-  pack X          28423
-  Q                4375         4310
-  K^T              4385         4315
-  V                4387         4315
-  S                1357         1284
-  softmax          3140         3068
-  O                1665         1593
-  unpack O         8501
-  total           56233        18885   = 1124 us
+  pack X          28414
+  Q                4362         4315
+  K^T              4360         4313
+  V                4361         4315
+  S                1336         1290
+  softmax          3117         3071
+  O                1639         1593
+  unpack O         8479
+  total           56068        18897   = 1121 us
 
-speedup (case 0) 1165.0x
+speedup (case 0) 1168.4x
 PASS: all 8 cases match the Python model

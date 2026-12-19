@@ -10,6 +10,8 @@ the USB-Blaster). Snapshot of 2026-12-19, 16 x 16 systolic array.
 | `fpga_resources.txt` | Quartus fit summary and the accelerator's modules |
 | `fpga_timing.txt` | Fmax and setup / hold slack, slow 85 C corner |
 | `board_demo.txt` | `make demo` on the DE2-115: 8 test cases, cycle counts |
+| `mnist_accuracy.txt` | the whole tiny ViT on the 10,000 MNIST test images |
+| `mnist_demo.txt` | `make demo APP=mnist` on the DE2-115: 20 handwritten digits |
 
 ## Summary
 
@@ -23,6 +25,15 @@ accelerator; the Nios V packs the input and unpacks the output.
 - Simulation: 32 of 32 runs pass (16 testbenches x 2 simulators), including the full attention
   on the 16 x 16 accelerator (`attn16`).
 - Accuracy of the int8 model against float: mean error 3.9 - 5.8 % of the mean |O|.
+
+**Handwritten digits** (the whole tiny ViT, attention on the accelerator)
+- 10,000 MNIST test images: 97.69 % with float attention, **97.67 % with the accelerator's
+  int8 attention** (same prediction for 99.73 %).
+- Board: **20 of 20** test digits correct, each the same as the Python model. About 7.6 s
+  per image: the attention takes 1.1 ms, the rest is software floating point on the Nios V/m
+  (patch embedding, LayerNorms, MLP, classifier).
+- Your own digits: `make -C hardware/soc gui` opens a page where you draw a digit (or pick a
+  test image); the board classifies it and its answer is shown next to the Python model's.
 
 **Speed** (50 MHz, one attention)
 

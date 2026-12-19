@@ -1,4 +1,4 @@
-# generated 2026-12-19 17:08 by hardware/scripts/reports.sh
+# generated 2026-12-19 17:38 by hardware/scripts/reports.sh
 
 int8 attention (model/attn_int8.py) against the float64 golden, 5 trained cases
 

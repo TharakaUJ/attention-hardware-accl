@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Digits on the FPGA</title>
+<!-- The page for mnist_gui.py: draw or pick a digit, send it to the board and to Python. -->
+<style>
+  :root {
+    --bg: #f6f5f2; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6a66; --line: #e2e0da;
+    --accent: #2f6fdb; --accent-ink: #ffffff; --good: #1f8a4c; --bad: #c2362f;
+    --bar: #2f6fdb; --bar2: #b9b6ad;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161615; --panel: #212120; --ink: #ecebe7; --muted: #9b9a95; --line: #34332f;
+      --accent: #6b9cf0; --accent-ink: #10131a; --good: #4cc27f; --bad: #f0746c;
+      --bar: #6b9cf0; --bar2: #5a5853;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+         font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width: 1040px; margin: 0 auto; padding: 24px 16px 40px; }
+  header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
+  h1 { font-size: 22px; margin: 0; font-weight: 650; }
+  .pill { font-size: 13px; padding: 2px 10px; border-radius: 99px; border: 1px solid var(--line);
+          color: var(--muted); }
+  .pill.on { color: var(--good); border-color: var(--good); }
+  .grid { display: grid; grid-template-columns: auto auto 1fr; gap: 16px; align-items: start; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted);
+       margin: 0 0 10px; font-weight: 600; }
+  canvas { display: block; border-radius: 6px; max-width: 100%; }
+  #draw { background: #000; cursor: crosshair; touch-action: none; width: 280px; height: 280px; }
+  #seen { background: #000; image-rendering: pixelated; width: 168px; height: 168px; }
+  .buttons { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  button { font: inherit; padding: 7px 14px; border-radius: 7px; border: 1px solid var(--line);
+           background: var(--panel); color: var(--ink); cursor: pointer; }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent);
+                   font-weight: 600; }
+  button:disabled { opacity: .5; cursor: default; }
+  .note { color: var(--muted); font-size: 13px; margin-top: 8px; max-width: 280px; }
+  .answers { display: flex; gap: 28px; flex-wrap: wrap; }
+  .answer .who { font-size: 13px; color: var(--muted); }
+  .answer .digit { font-size: 64px; font-weight: 700; line-height: 1; min-width: 44px;
+                   font-variant-numeric: tabular-nums; }
+  .answer .sub { font-size: 13px; color: var(--muted); min-height: 1.4em; }
+  .verdict { margin: 10px 0 4px; font-weight: 600; min-height: 1.4em; }
+  .verdict.good { color: var(--good); } .verdict.bad { color: var(--bad); }
+  .bars { margin-top: 12px; display: grid; grid-template-columns: 16px 1fr 44px; gap: 4px 8px;
+          align-items: center; font-variant-numeric: tabular-nums; font-size: 13px; }
+  .track { position: relative; height: 14px; background: var(--bg); border-radius: 3px; overflow: hidden; }
+  .track .f { position: absolute; left: 0; top: 0; bottom: 4px; background: var(--bar);
+              transition: width .3s; }
+  .track .p { position: absolute; left: 0; bottom: 0; height: 3px; background: var(--bar2);
+              transition: width .3s; }
+  .legend { font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .legend i { display: inline-block; width: 10px; height: 10px; vertical-align: -1px; margin: 0 4px 0 10px; }
+  .progress { height: 4px; background: var(--bg); border-radius: 2px; overflow: hidden; margin-top: 10px; }
+  .progress div { height: 100%; width: 0; background: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Handwritten digits on the FPGA</h1>
+    <span id="status" class="pill">connecting</span>
+  </header>
+
+  <div class="grid">
+    <section>
+      <h2>Draw a digit</h2>
+      <canvas id="draw" width="280" height="280"></canvas>
+      <div class="buttons">
+        <button id="clear">Clear</button>
+        <button id="test">MNIST test image</button>
+        <button id="run" class="primary">Recognise</button>
+      </div>
+      <div class="note" id="source">Draw with the mouse, large and in the middle.</div>
+    </section>
+
+    <section>
+      <h2>What the model sees</h2>
+      <canvas id="seen" width="28" height="28"></canvas>
+      <div class="note">28 x 28 pixels, the digit scaled to 20 x 20 and centred, as in MNIST.</div>
+    </section>
+
+    <section>
+      <h2>Answer</h2>
+      <div class="answers">
+        <div class="answer"><div class="who">FPGA</div><div class="digit" id="fpga">–</div>
+          <div class="sub" id="fpga-sub"></div></div>
+        <div class="answer"><div class="who">Python model</div><div class="digit" id="py">–</div>
+          <div class="sub" id="py-sub"></div></div>
+      </div>
+      <div class="progress"><div id="bar"></div></div>
+      <div class="verdict" id="verdict"></div>
+      <div class="bars" id="bars"></div>
+      <div class="legend"><i style="background:var(--bar)"></i>FPGA<i style="background:var(--bar2)"></i>Python
+        &nbsp;(softmax of the 10 outputs)</div>
+    </section>
+  </div>
+</main>
+
+<script>
+const draw = document.getElementById("draw"), dctx = draw.getContext("2d");
+const seen = document.getElementById("seen"), sctx = seen.getContext("2d");
+const $ = id => document.getElementById(id);
+let pixels = new Array(784).fill(0);   // the 28 x 28 image the model gets
+let label = null;                      // the true digit of an MNIST test image
+let board = false, busy = false;
+
+// ---- the probability bars ----
+for (let d = 0; d < 10; d++)
+  $("bars").insertAdjacentHTML("beforeend",
+    `<span>${d}</span><div class="track"><div class="f" id="f${d}"></div><div class="p" id="p${d}"></div></div>
+     <span id="v${d}"></span>`);
+function showBars(fp, pp) {
+  for (let d = 0; d < 10; d++) {
+    $("f" + d).style.width = fp ? (fp[d] * 100) + "%" : 0;
+    $("p" + d).style.width = pp ? (pp[d] * 100) + "%" : 0;
+    const v = fp || pp;
+    $("v" + d).textContent = v ? (v[d] * 100).toFixed(1) + "%" : "";
+  }
+}
+
+function resetAnswer() {
+  for (const k of ["fpga", "py"]) { $(k).textContent = "–"; $(k + "-sub").textContent = ""; }
+  $("verdict").textContent = ""; $("verdict").className = "verdict";
+  showBars(null, null);
+}
+
+// ---- drawing ----
+function clearDraw() {
+  dctx.fillStyle = "#000"; dctx.fillRect(0, 0, 280, 280);
+  pixels.fill(0); label = null; showSeen(); resetAnswer();
+  $("source").textContent = "Draw with the mouse, large and in the middle.";
+}
+let drawing = false, last = null;
+function pos(e) { const r = draw.getBoundingClientRect();
+  return [(e.clientX - r.left) * 280 / r.width, (e.clientY - r.top) * 280 / r.height]; }
+draw.addEventListener("pointerdown", e => {
+  if (label !== null) clearDraw();     // drawing over a test image starts a new drawing
+  drawing = true; last = pos(e); draw.setPointerCapture(e.pointerId); stroke(last);
+});
+draw.addEventListener("pointermove", e => { if (drawing) stroke(pos(e)); });
+draw.addEventListener("pointerup", () => { drawing = false; prepare(); });
+function stroke(p) {
+  dctx.strokeStyle = "#fff"; dctx.lineWidth = 20; dctx.lineCap = dctx.lineJoin = "round";
+  dctx.beginPath(); dctx.moveTo(...last); dctx.lineTo(...p); dctx.stroke(); last = p;
+}
+
+// the drawing -> 28 x 28 on the server (scaled and centred like MNIST)
+async function prepare() {
+  const d = dctx.getImageData(0, 0, 280, 280).data, a = new Array(280 * 280);
+  for (let i = 0; i < a.length; i++) a[i] = +(d[4 * i] / 255).toFixed(3);
+  pixels = (await post("/api/prepare", { pixels: a })).pixels;
+  showSeen(); resetAnswer();
+}
+
+function showSeen() {
+  const im = sctx.createImageData(28, 28);
+  pixels.forEach((v, i) => { im.data.set([v, v, v, 255], 4 * i); });
+  sctx.putImageData(im, 0, 0);
+}
+
+// an MNIST test image: shown big on the drawing canvas and as it is in the 28 x 28
+async function testImage() {
+  const t = await (await fetch("/api/test")).json();
+  pixels = t.pixels; label = t.label; showSeen(); resetAnswer();
+  dctx.imageSmoothingEnabled = false; dctx.drawImage(seen, 0, 0, 280, 280);
+  $("source").textContent = `MNIST test image ${t.index}, labelled ${t.label}.`;
+}
+
+// ---- recognise ----
+async function post(url, body) {
+  const r = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" },
+                               body: JSON.stringify(body) });
+  return r.json();
+}
+async function run() {
+  if (busy) return;
+  busy = true; resetAnswer(); setButtons();
+  const py = await post("/api/python", { pixels });
+  $("py").textContent = py.digit; showBars(null, py.probs);
+  if (!board) { finish(null, py); return; }
+
+  $("fpga").textContent = "…"; $("fpga-sub").textContent = "the board is working (~10 s)";
+  const t0 = performance.now(), bar = $("bar");
+  const tick = setInterval(() => {      // ~10 s per image; just a rough progress bar
+    bar.style.width = Math.min(95, (performance.now() - t0) / 100) + "%"; }, 100);
+  const f = await post("/api/fpga", { pixels });
+  clearInterval(tick); bar.style.width = 0;
+  finish(f, py);
+}
+function finish(f, py) {
+  if (f && !f.error) {
+    $("fpga").textContent = f.digit;
+    $("fpga-sub").textContent = `${(f.total_us / 1e6).toFixed(1)} s, attention ${(f.acc_us / 1000).toFixed(2)} ms`;
+    showBars(f.probs, py.probs);
+  } else {
+    $("fpga").textContent = "–";
+    $("fpga-sub").textContent = f ? f.error : "no board";
+  }
+  const v = $("verdict"), d = f && !f.error ? f.digit : py.digit;
+  if (label !== null) {
+    v.textContent = d === label ? `Correct: the label is ${label}.` : `Wrong: the label is ${label}.`;
+    v.className = "verdict " + (d === label ? "good" : "bad");
+  } else if (f && !f.error) {
+    v.textContent = f.digit === py.digit ? "FPGA and Python agree." : "FPGA and Python disagree.";
+  }
+  busy = false; setButtons();
+}
+function setButtons() { for (const b of ["clear", "test", "run"]) $(b).disabled = busy; }
+
+$("clear").onclick = clearDraw;
+$("test").onclick = testImage;
+$("run").onclick = run;
+clearDraw();
+
+fetch("/api/status").then(r => r.json()).then(s => {
+  board = s.board;
+  $("status").textContent = board ? "board connected" : "Python only";
+  $("status").className = "pill" + (board ? " on" : "");
+});
+</script>
+</body>
+</html>

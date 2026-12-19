@@ -1,0 +1,9 @@
+# generated 2026-12-19 17:38 by hardware/scripts/reports.sh
+
+tiny ViT on MNIST, attention in float and as the accelerator computes it
+
+Wq vs data/weights: max diff 0.000122
+Wk vs data/weights: max diff 0.000122
+Wv vs data/weights: max diff 0.000122
+X of test image 0 vs data/case0: max diff 0.000122
+10000 MNIST test images: float 97.69 %, int8 attention (accelerator) 97.67 %, same prediction 99.73 %

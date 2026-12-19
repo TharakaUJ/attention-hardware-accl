@@ -89,14 +89,60 @@ def requant(acc, multiplier, shift, zero_point=0, relu=False):
 # ---------------------------------------------------------------------------------------
 # The attention, split the way it will run:
 #   accelerator   int8 x int8 GEMMs with int32 sums, REQUANT to int8
-#   Nios V        softmax in float
+#   Nios V        softmax in integers (softmax_fixed; later an accelerator instruction)
 #
 #   Q, K, V   GEMM (X, W) -> REQUANT -> int8
 #   S         GEMM (Q, K) -> int32 read by the Nios (STORE), not requantized
-#   P         Nios: softmax(S * sq * sk / 8) -> int8 0..127   (scale 1/127)
+#   P         Nios: softmax_fixed(S), real scores S * sq * sk / 8 -> int8 0..127   (scale 1/127)
 #   O         GEMM (P, V) -> REQUANT -> int8
 # ---------------------------------------------------------------------------------------
 P_LEVELS = 127          # P in 0..127: the GEMM inputs are signed int8, so 7 bits for 0..1
+
+
+# ---------------------------------------------------------------------------------------
+# Softmax in integers, one row of S at a time. C (Nios V) and the RTL do exactly this.
+#
+#   real score s = S * c   with c = sq * sk / 8, and softmax(s) = e^(s - max) / sum
+#
+#   1. y = max(S) - S                        int, >= 0
+#   2. t = y * c * log2(e), fixed point      t = REQUANT-style (y * mult + half) >> shift,
+#      with EXP_FRAC fraction bits           mult / 2^shift = c * log2(e) * 2^EXP_FRAC
+#   3. e^(s - max) = 2^-t = 2^-n * 2^-f      n = t >> EXP_FRAC, f = t & (2^EXP_FRAC - 1)
+#      e = EXP_TABLE[f] >> n                 EXP_TABLE[f] = 2^-(f / 2^EXP_FRAC) in Q15
+#      (0 when n >= 16: the table holds at most 2^15)
+#   4. r = (127 << RECIP_SHIFT) // sum(e)    one division per row
+#      P = (e * r + half) >> RECIP_SHIFT     a multiply per element, P in 0..127
+#
+# Sizes: e <= 2^15, sum <= 16 * 2^15 = 2^19, r < 2^16, e * r < 2^31 (fits uint32).
+# ---------------------------------------------------------------------------------------
+EXP_FRAC = 8                                    # 256-entry table
+EXP_ONE = 1 << 15                               # 1.0 in the table (Q15)
+EXP_TABLE = [round(EXP_ONE * 2 ** (-f / 2 ** EXP_FRAC)) for f in range(2 ** EXP_FRAC)]
+RECIP_SHIFT = 24
+
+
+def softmax_params(c):
+    """(mult, shift) for step 2, from the real scale c of one S unit."""
+    return requant_params(c * np.log2(np.e) * 2 ** EXP_FRAC)
+
+
+def softmax_fixed(s, mult, shift):
+    """Rows of int32 S -> P in 0..127, bit-exact definition (see above)."""
+    s = np.asarray(s, dtype=np.int64)
+    y = s.max(axis=1, keepdims=True) - s
+    t = (y * mult + (1 << (shift - 1))) >> shift
+    n, f = t >> EXP_FRAC, t & (2 ** EXP_FRAC - 1)
+    e = np.where(n < 16, np.array(EXP_TABLE)[f] >> np.minimum(n, 15), 0)
+    r = (P_LEVELS << RECIP_SHIFT) // e.sum(axis=1, keepdims=True)
+    assert (e * r).max() < 2 ** 31                # fits uint32 in C / RTL
+    return (e * r + (1 << (RECIP_SHIFT - 1))) >> RECIP_SHIFT
+
+
+def softmax_float(s, c):
+    """The float softmax this replaces, for comparison."""
+    s = s * c
+    e = np.exp(s - s.max(axis=1, keepdims=True))
+    return np.rint(e / e.sum(axis=1, keepdims=True) * P_LEVELS).astype(np.int64)
 
 
 def gemm(a, b):
@@ -129,14 +175,12 @@ def attention_int8(x, w, sc):
         mult, sh = requant_params(sc["x"] * sc["w" + n] / sc[n])
         t[n] = requant(gemm(t["x"], wq), mult, sh)
 
-    # S stays int32; the Nios turns it into real scores (1/sqrt(64) = 1/8 folded in)
+    # S stays int32; one S unit is c in real score (1/sqrt(64) = 1/8 folded in)
     t["s"] = gemm(t["q"], t["k"])
-    s = t["s"] * (sc["q"] * sc["k"] / 8)
+    c = sc["q"] * sc["k"] / 8
 
-    # softmax on the Nios, result stored as int8 0..127
-    e = np.exp(s - s.max(axis=1, keepdims=True))
-    p = e / e.sum(axis=1, keepdims=True)
-    t["p"] = np.rint(p * P_LEVELS).astype(np.int64)
+    # softmax in integers (softmax_fixed above), result int8 0..127
+    t["p"] = softmax_fixed(t["s"], *softmax_params(c))
 
     # O = P V. gemm() wants the second operand as rows of the reduction index, so V^T
     mult, sh = requant_params(sc["v"] / P_LEVELS / sc["o"])

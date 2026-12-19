@@ -10,6 +10,7 @@
 #   make download   download the app into the running FPGA (starts it)
 #   make run        program the FPGA, download the app and open the JTAG UART terminal
 #   make demo       the full attention demo: program, run, show the board output and quit
+#   make reports    accuracy, simulation, FPGA resources / timing and the board demo -> reports/
 #   make shell      open niosv-shell (interactive shell with the Nios V tools on PATH)
 #   make clean      remove build/soc
 #
@@ -58,11 +59,11 @@ APP_DIR  := $(BUILD)/app/$(APP)
 APP_SRCS := $(wildcard sw/$(APP)/*.c sw/$(APP)/*.h)
 ELF      := $(APP_DIR)/build/$(APP).elf
 
-.PHONY: all ip qsys generate sof program bsp app download run demo shell clean help
+.PHONY: all ip qsys generate sof program bsp app download run demo reports shell clean help
 all: sof app
 
 help:
-	@sed -n '3,16p' Makefile
+	@sed -n '3,17p' Makefile
 
 # ---------------- accelerator component ----------------
 $(IP_DIR)/accelerator_ip_hw.tcl: $(IP_SRCS) $(HW)/ip/accelerator.f
@@ -128,6 +129,9 @@ run: program download
 demo: program
 	$(MAKE) download APP=attention
 	juart-terminal --quiet --quit-after=$(DEMO_SECS)
+
+reports: $(SOF)
+	$(HW)/scripts/reports.sh board
 
 shell:
 	$(NIOSV_BIN)niosv-shell

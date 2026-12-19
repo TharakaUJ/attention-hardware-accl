@@ -1,0 +1,45 @@
+# generated 2026-12-19 17:09 by hardware/scripts/reports.sh
+
+attention accelerator demo: 16 x 16 tokens x 64 features, 8 test cases
+software    case 0 (trained 0): Q K V S P O vs Python, 0 mismatches
+
+setup (once): pack weights 191675 cycles, build programs 41410 cycles
+  program Q       57 instructions,   4 blocks
+  program K^T     57 instructions,   4 blocks
+  program V       57 instructions,   4 blocks
+  program S       14 instructions,   1 blocks
+  program P       49 instructions,   4 blocks
+  program O       21 instructions,   2 blocks
+  program memory 2432 bytes
+accelerator case 0 (trained 0): Q K V S P O vs Python, 0 mismatches, 56241 cycles
+accelerator case 1 (trained 1): Q K V S P O vs Python, 0 mismatches, 55814 cycles
+accelerator case 2 (trained 2): Q K V S P O vs Python, 0 mismatches, 55399 cycles
+accelerator case 3 (trained 3): Q K V S P O vs Python, 0 mismatches, 55390 cycles
+accelerator case 4 (trained 4): Q K V S P O vs Python, 0 mismatches, 55808 cycles
+accelerator case 5 (random 0 ): Q K V S P O vs Python, 0 mismatches, 55814 cycles
+accelerator case 6 (random 1 ): Q K V S P O vs Python, 0 mismatches, 55391 cycles
+accelerator case 7 (random 2 ): Q K V S P O vs Python, 0 mismatches, 56233 cycles
+
+software, case 0 (clock cycles, 50 MHz)          accelerator busy
+  Q            18311629
+  K            18340918
+  V            18497697
+  S             4285421
+  softmax        354034
+  V^T             19977
+  O             5712437
+  total        65522113            0   = 1310442 us
+
+accelerator, last case (clock cycles, 50 MHz)          accelerator busy
+  pack X          28423
+  Q                4375         4310
+  K^T              4385         4315
+  V                4387         4315
+  S                1357         1284
+  softmax          3140         3068
+  O                1665         1593
+  unpack O         8501
+  total           56233        18885   = 1124 us
+
+speedup (case 0) 1165.0x
+PASS: all 8 cases match the Python model

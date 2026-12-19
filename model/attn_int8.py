@@ -86,6 +86,64 @@ def requant(acc, multiplier, shift, zero_point=0, relu=False):
     return np.clip(r, lo, 127)
 
 
+# ---------------------------------------------------------------------------------------
+# The attention, split the way it will run:
+#   accelerator   int8 x int8 GEMMs with int32 sums, REQUANT to int8
+#   Nios V        softmax in float
+#
+#   Q, K, V   GEMM (X, W) -> REQUANT -> int8
+#   S         GEMM (Q, K) -> int32 read by the Nios (STORE), not requantized
+#   P         Nios: softmax(S * sq * sk / 8) -> int8 0..127   (scale 1/127)
+#   O         GEMM (P, V) -> REQUANT -> int8
+# ---------------------------------------------------------------------------------------
+P_LEVELS = 127          # P in 0..127: the GEMM inputs are signed int8, so 7 bits for 0..1
+
+
+def gemm(a, b):
+    """C = A . B^T with int8 inputs and int32 sums (the accelerator's GEMM).
+
+    The B^T form matches W[out][in]. How the tiles are laid out in memory is decided
+    later; the result is the same.
+    """
+    acc = np.asarray(a, dtype=np.int64) @ np.asarray(b, dtype=np.int64).T
+    assert np.abs(acc).max() < 2 ** 31            # fits the int32 accumulators
+    return acc
+
+
+def calibrate(w, xs, golden):
+    """Fixed scales for every int8 tensor, from the largest real value seen."""
+    sc = {"x": scale_for(max(np.abs(x).max() for x in xs))}
+    for n in "qkv":
+        sc["w" + n] = scale_for(np.abs(w[n]).max())
+        sc[n] = scale_for(max(np.abs(x @ w[n].T).max() for x in xs))   # Q, K, V outputs
+    sc["o"] = scale_for(max(np.abs(o).max() for o in golden))
+    return sc
+
+
+def attention_int8(x, w, sc):
+    t = {"x": to_int8(x, sc["x"])}
+
+    # Q, K, V: acc has real value acc * sx * sw, wanted as int8 with scale s{q,k,v}
+    for n in "qkv":
+        wq = to_int8(w[n], sc["w" + n])
+        mult, sh = requant_params(sc["x"] * sc["w" + n] / sc[n])
+        t[n] = requant(gemm(t["x"], wq), mult, sh)
+
+    # S stays int32; the Nios turns it into real scores (1/sqrt(64) = 1/8 folded in)
+    t["s"] = gemm(t["q"], t["k"])
+    s = t["s"] * (sc["q"] * sc["k"] / 8)
+
+    # softmax on the Nios, result stored as int8 0..127
+    e = np.exp(s - s.max(axis=1, keepdims=True))
+    p = e / e.sum(axis=1, keepdims=True)
+    t["p"] = np.rint(p * P_LEVELS).astype(np.int64)
+
+    # O = P V. gemm() wants the second operand as rows of the reduction index, so V^T
+    mult, sh = requant_params(sc["v"] / P_LEVELS / sc["o"])
+    t["o"] = requant(gemm(t["p"], t["v"].T), mult, sh)
+    return t
+
+
 if __name__ == "__main__":
     w = load_weights()
     xs = [load_case(n)[0] for n in range(N_CASES)]
@@ -108,3 +166,13 @@ if __name__ == "__main__":
     m = 0.0123456
     mult, sh = requant_params(m)
     print(f"REQUANT  M {m} -> multiplier {mult}, shift {sh}  (relative error {abs(mult / 2 ** sh - m) / m:.1e})")
+
+    # full attention vs the float64 golden
+    cases = [load_case(n) for n in range(N_CASES)]
+    sc = calibrate(w, [c[0] for c in cases], [c[1] for c in cases])
+    print("\ncase  max|O|   max err  mean err  mean err / mean|O|")
+    for n, (x, golden) in enumerate(cases):
+        o = attention_int8(x, w, sc)["o"] * sc["o"]
+        err = np.abs(o - golden)
+        print(f"{n:4}  {np.abs(golden).max():6.3f}  {err.max():8.4f}  {err.mean():8.4f}"
+              f"  {err.mean() / np.abs(golden).mean():8.1%}")

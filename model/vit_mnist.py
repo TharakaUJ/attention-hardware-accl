@@ -26,7 +26,9 @@ import attn_int8 as A
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
 NPZ = os.path.join(ROOT, "data", "vit_mnist.npz")
-MNIST = os.path.expanduser("~/claude/fsm_video/data/mnist/MNIST/raw")
+# Set this to the folder with your MNIST test files (plain or .gz):
+#   t10k-images-idx3-ubyte, t10k-labels-idx1-ubyte
+MNIST = ""
 PATCH = 7
 
 

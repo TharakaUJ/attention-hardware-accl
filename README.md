@@ -79,8 +79,8 @@ make -C hardware/soc gui                            # draw a digit in the browse
 `make -C hardware/soc help` lists the other targets. Only one program can use the JTAG UART at
 a time, so close any `juart-terminal` before `demo` or `gui`.
 
-**The Python model and the GUI** need Python 3 with numpy, and the MNIST files in the folder
-set by `MNIST` in [`model/vit_mnist.py`](model/vit_mnist.py).
+**The Python model and the GUI** need Python 3 with numpy and the MNIST test files. Set
+`MNIST` in [`model/vit_mnist.py`](model/vit_mnist.py) to the folder that holds them.
 
 ## Repository layout
 

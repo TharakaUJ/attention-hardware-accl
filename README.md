@@ -49,6 +49,13 @@ flowchart LR
 
 The design started with a 4 x 4 array to test and validate the idea, then moved to 16 x 16.
 
+**Flexible:** the attention is not built into the hardware. Other matrix multiply sizes
+and sequences of operations only need a new program.
+
+**Modular:** the array size is a parameter, and each compute unit has the same simple interface, so
+new ones can be [added](docs/architecture.md#changing-and-extending-the-design) without touching the
+others.
+
 ## Documentation
 
 | | |

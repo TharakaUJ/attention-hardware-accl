@@ -27,6 +27,24 @@ the address and length of the program.
 
 **Cost:** the master is one of the larger blocks, 13,102 logic cells.
 
+## Separate units behind common interfaces
+
+The GEMM, quantizer and softmax do not know about AXI, instructions or each other's control. Each
+one has buffers that can be written or read as 32-bit words, and the same handshake: a one-cycle
+`start`, then `busy` until the result is ready. The controller decides what runs, and the memory
+interface connects the buffers to the AXI master.
+
+**Why:** a unit can be built and tested alone, then connected. The softmax was added this way: a new
+unit with its own testbench first, then three new instructions. The GEMM, quantizer and AXI
+modules did not change.
+
+**It also made the array size a parameter.** The step to 16 x 16 did need a few modules generalised,
+because some had assumed 4 x 4 tiles. Now both sizes are built from the same source, and both are
+covered by testbenches.
+
+The steps for adding a unit, and what can be changed today, are in the
+[architecture](architecture.md#changing-and-extending-the-design).
+
 ## int8 values with int32 sums
 
 Weights and activations are symmetric int8, and each stage is scaled back to int8. S stays int32
@@ -54,6 +72,10 @@ both tiles are loaded again for every GEMM. See [future work](future-work.md).
 The controller runs programs from memory instead of having the attention built in as a fixed
 sequence. The same hardware handles any tiled matrix multiply, and new units were added as new
 instructions: requantize first, then softmax.
+
+All six steps of the attention are just programs written by the C driver. A different matrix
+multiply size or order of operations needs a new program, not a new FPGA image. The exception is the
+softmax, whose row length is fixed when the image is built.
 
 **Cost:** instructions run strictly one at a time. This keeps the control simple, since a load can
 never overwrite a tile in use, but the units also never overlap.

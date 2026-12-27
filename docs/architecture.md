@@ -10,6 +10,7 @@ The accelerator runs small programs from memory. The CPU only starts a program a
 - [Registers](#registers)
 - [Memory map](#memory-map)
 - [How one attention runs](#how-one-attention-runs)
+- [Changing and extending the design](#changing-and-extending-the-design)
 
 ## Blocks
 
@@ -173,3 +174,36 @@ For each input it packs X, runs six programs and unpacks O:
 
 Packing X takes another 28,414 cycles and unpacking O 8,479, both on the CPU. Cycles are from the
 last case in [`board_demo.txt`](../reports/board_demo.txt).
+
+## Changing and extending the design
+
+**In software, with the same FPGA image:**
+
+- Matrix sizes: `acc_build_gemm()` takes the number of tiles in each direction. Dimensions must be
+  multiples of the tile size, so pad smaller ones with zeros.
+- Order of operations, scaling factors, zero point and ReLU: all are set by the program.
+
+**In hardware, with parameters of [`accelerator.sv`](../hardware/rtl/accelerator.sv):**
+
+| Parameter | Default | Board | What it sets |
+|---|---|---|---|
+| `ARRAY_SIZE` | 4 | 16 | size of the systolic array and of the tiles |
+| `SM_COLS` | 16 | 16 | length of a softmax row, which is the number of tokens |
+| `QUANT_LANES` | 4 | 4 | values requantized per cycle |
+| `INST_BUFFER_SIZE` | 32 | 32 | instruction buffer, in words |
+| `MAX_BURST` | 16 | 16 | longest AXI burst, in words |
+
+`ARRAY_SIZE` is tested at 4 and 16. Other sizes have no testbench yet, and `SM_COLS` must be a
+multiple of it. The C driver has matching constants in
+[`acc.h`](../hardware/soc/sw/attention/acc.h) (`ACC_T`, `ACC_SM_COLS`, `ACC_BLOCK_WORDS`), which must
+be changed together with the hardware.
+
+**What is fixed:** int8 inputs, int32 sums, a square array and a 32-bit memory bus.
+
+**To add a new unit**, for example another activation function:
+
+1. Write the unit with word-wide buffers and the `start` / `busy` handshake, and test it alone.
+2. Give its buffers a place in `unified_memory_interface.sv`.
+3. Add its opcodes to `controller.sv`: usually a load, a run and a store.
+4. Connect it in `accelerator.sv` and add its files to the file lists.
+5. Add a function to the C driver that writes the new instructions.

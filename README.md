@@ -1,70 +1,100 @@
 # attention-hardware-accl
 
-An int8 attention accelerator for a Nios V system on the Terasic DE2-115 (Cyclone IV E
-EP4CE115). It runs the single-head attention of a tiny vision transformer trained on MNIST,
-`O = softmax(Q K^T / 8) V` for 16 tokens of 64 features: every matrix multiply, the
-requantization and the softmax happen on the accelerator. The Nios V sends it short programs.
+An int8 attention accelerator in SystemVerilog, running next to a Nios V processor on the
+Terasic DE2-115 FPGA board (Cyclone IV E).
 
-On the board, one attention takes 1.1 ms, against 1.31 s in plain C on the Nios V (about
-1170x). It matches the Python model bit for bit. With the rest of the network on the CPU, the
-board recognises handwritten digits, and you can draw your own in the browser (`make gui`).
+It computes the single-head attention of a tiny vision transformer trained on MNIST,
+`O = softmax(Q Kᵀ / 8) V`, for 16 tokens of 64 features. Every matrix multiply, the
+requantization and the softmax run in hardware. With the rest of the network on the CPU, the
+board recognises handwritten digits, including ones you draw in the browser.
 
-## Architecture
-
-```
-Nios V/m ──AXI4-Lite──▶ registers ─▶ controller ─▶ instruction buffer (32 words)
-   │                                     │
-  RAM 256 KB ◀──────AXI4 master──────────┤ unified memory interface
-                                         ├─▶ GEMM: 16 x 16 output-stationary systolic array,
-                                         │        int8 x int8 -> int32, C = A B^T by tiles
-                                         ├─▶ quantizer: int32 -> int8 (multiply, shift, round)
-                                         └─▶ softmax: max, exp from a 256-entry table, divide
-```
-
-Instructions: `LOAD_ACT`, `LOAD_WGT`, `GEMM` (optionally accumulate), `STORE`, `REQUANT`,
-`STORE_Q`, `LOAD_SM`, `SOFTMAX`, `STORE_P`, `FETCH` (next 16-instruction block), `HALT`.
-The C driver (`hardware/soc/sw/attention/acc.c`) builds the programs once; the attention is
-six programs (Q, K^T, V, S, P, O) with every matrix kept in tile form between them.
-
-## Layout
-
-| Path | What |
+| | |
 |---|---|
-| `model/` | Python reference: int8 attention (`attn_int8.py`), the whole ViT (`vit_mnist.py`), generators for test vectors and C headers |
-| `data/` | trained attention weights, test cases, the whole ViT (`vit_mnist.npz`) |
-| `hardware/rtl/` | the accelerator in SystemVerilog |
-| `hardware/tb/`, `hardware/tests/` | testbenches and their file lists |
-| `hardware/soc/` | the Nios V system, the board programs (`sw/`) and the digit GUI (`gui/`) |
-| `hardware/scripts/` | Quartus scripts, `reports.sh` |
-| `reports/` | results: accuracy, simulation, FPGA resources and timing, board runs |
+| **Speed** | one attention in 1.11 ms at 50 MHz, against 1.31 s in plain C on the Nios V (about 1170x) |
+| **Correctness** | 8 of 8 test cases match the Python model bit for bit on the board |
+| **MNIST accuracy** | 97.67 % with the int8 attention, 97.69 % in float (Python model, 10,000 test images) |
+| **FPGA use** | 55,855 logic elements (49 %), 298 9-bit multipliers (56 %), Fmax 51.79 MHz |
 
-## Running it
+A whole digit takes about 7.6 s on the board, because the other layers run in software
+floating point on a CPU without a multiplier. All the results are in [`reports/`](reports/README.md).
 
-Tools: Quartus Prime Lite 25.1 with Nios V, Icarus Verilog and/or Verilator, Python 3 with
-numpy. The MNIST test set is read from the folder set by `MNIST` in `model/vit_mnist.py`.
+## How it works
+
+```mermaid
+flowchart LR
+    CPU["Nios V/m"]
+    RAM[("256 KB RAM")]
+    subgraph ACC["Accelerator"]
+        REGS["AXI4-Lite registers"]
+        CTRL["Controller +<br/>instruction buffer"]
+        DMA["AXI4 master"]
+        GEMM["GEMM<br/>16 x 16 systolic array"]
+        QUANT["Quantizer<br/>int32 to int8"]
+        SM["Softmax"]
+    end
+    CPU -- "start / status" --> REGS --> CTRL
+    CPU <--> RAM
+    RAM <--> DMA
+    CTRL -. "controls" .-> DMA & GEMM & QUANT & SM
+    DMA <--> GEMM
+    GEMM --> QUANT --> DMA
+    DMA <--> SM
+```
+
+1. The CPU writes short programs into RAM, once, and packs the input into 16 x 16 tiles.
+2. For each program it writes the address and length to the accelerator and sets the start bit.
+3. The accelerator fetches the instructions, loads tiles, multiplies, requantizes or applies
+   the softmax, and stores the result back in RAM.
+4. Six programs make one attention: Q, Kᵀ, V, S = Q Kᵀ, P = softmax(S), O = P V.
+
+The design started with a 4 x 4 array to test and validate the idea, then moved to 16 x 16.
+
+## Documentation
+
+| | |
+|---|---|
+| [Architecture](docs/architecture.md) | the blocks, instruction set, registers, memory map and waveforms |
+| [Design decisions](docs/design-decisions.md) | what was chosen, why, what it costs, and how the speed improved |
+| [Future work](docs/future-work.md) | where the time goes now and what to change next |
+| [Reports](reports/README.md) | accuracy, simulation, FPGA resources, timing and board runs |
+
+## Getting started
+
+**Simulation** needs Icarus Verilog or Verilator:
 
 ```sh
-make sim_all SIM=iverilog              # every testbench (also SIM=verilator)
-make run TEST=attn16                   # one: the whole attention on the 16 x 16 accelerator
+make sim_all SIM=iverilog      # every testbench (or SIM=verilator)
+make run TEST=attn16           # one testbench: the whole attention on the 16 x 16 accelerator
+```
 
-make -C hardware/soc sof               # build the FPGA image
-make -C hardware/soc demo              # 8 attention test cases on the board, checked, timed
-make -C hardware/soc demo APP=mnist DEMO_SECS=200   # 20 MNIST digits on the board
-make -C hardware/soc gui               # draw a digit in the browser, the board recognises it
-make -C hardware/soc reports           # regenerate reports/
+**The board** needs Quartus Prime Lite 25.1 with Nios V, and a DE2-115 on the USB-Blaster:
+
+```sh
+make -C hardware/soc sof                            # build the FPGA image
+make -C hardware/soc demo                           # 8 attention cases, checked and timed
+make -C hardware/soc demo APP=mnist DEMO_SECS=200   # 20 MNIST digits
+make -C hardware/soc gui                            # draw a digit in the browser
 ```
 
 `make -C hardware/soc help` lists the other targets. Only one program can use the JTAG UART at
 a time, so close any `juart-terminal` before `demo` or `gui`.
 
-## Results
+**The Python model and the GUI** need Python 3 with numpy, and the MNIST files in the folder
+set by `MNIST` in [`model/vit_mnist.py`](model/vit_mnist.py).
 
-| | |
+## Repository layout
+
+| Path | What |
 |---|---|
-| Attention on the board | 55.5 k cycles = 1.11 ms at 50 MHz (software: 65.5 M cycles, 1.31 s) |
-| Correctness | 8 of 8 test cases bit-exact on the board; 32 of 32 simulation runs pass |
-| MNIST, 10,000 test images | 97.69 % with float attention, 97.67 % with the accelerator's int8 attention |
-| MNIST on the board | 20 of 20 correct, same as Python; ~7.6 s per image (the non-attention layers run in software float on the Nios V/m) |
-| FPGA | 55,855 LE (49 %), 298 9-bit multipliers, 2.1 Mbit memory; Fmax 51.79 MHz |
+| `model/` | Python reference (`attn_int8.py`, `vit_mnist.py`) and generators for test vectors and C headers |
+| `data/` | trained weights and test cases |
+| `hardware/rtl/` | the accelerator |
+| `hardware/tb/`, `hardware/tests/` | testbenches and their file lists |
+| `hardware/soc/` | the Nios V system, the board programs (`sw/`) and the digit GUI (`gui/`) |
+| `hardware/scripts/` | Quartus scripts and `reports.sh` |
+| `docs/` | architecture, design decisions, future work |
+| `reports/` | measured results |
 
-Details in [`reports/README.md`](reports/README.md).
+## License
+
+[MIT](LICENSE)

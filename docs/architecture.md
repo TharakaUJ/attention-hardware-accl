@@ -116,7 +116,17 @@ for the loads, stores and `FETCH`, and the multiplier for `REQUANT` and `SOFTMAX
 | 9 | `SOFTMAX` | run the softmax | [5:0] shift |
 | 10 | `STORE_P` | softmax output to RAM | |
 
-Programs longer than the buffer are split into blocks, each ending with `FETCH`. A bad opcode,
+Programs longer than the buffer are split into blocks, and every block but the last ends with
+`FETCH`:
+
+```mermaid
+flowchart LR
+    CPU["CPU: one start"] --> B0
+    B0["Block 0<br/>15 instructions<br/>FETCH block 1"] --> B1["Block 1<br/>15 instructions<br/>FETCH block 2"] --> B2["Last block<br/>remaining instructions<br/>HALT"] --> D["done"]
+```
+
+The accelerator follows this chain by itself, so the CPU starts a program only once
+([why](design-decisions.md#programs-that-fetch-themselves)). A bad opcode,
 bad length, shift of 63, failed AXI transfer or missing `HALT` ends the program with an error.
 
 ## Registers

@@ -12,6 +12,21 @@ the FPGA's multipliers, and beyond this size loading data would be the limit, no
 **Cost:** the whole system went from 20,261 to 55,855 logic elements, and Fmax fell from
 60.19 to 51.79 MHz.
 
+## Start with an AXI slave, then add an AXI master
+
+The first interface was only an AXI4-Lite slave. The activation, weight and result buffers were
+mapped into the CPU's address space, so the processor wrote every operand, set the start bit and
+read every result itself.
+
+**Why start there:** a slave is much simpler than a master, and it let the matrix multiply be
+tested early, with nothing but register reads and writes.
+
+**Why move on:** the processor had to copy every word. An AXI4 master now lets the accelerator read
+and write RAM itself, in bursts. The slave is still there, but only for control: start, status, and
+the address and length of the program.
+
+**Cost:** the master is one of the larger blocks, 13,102 logic cells.
+
 ## int8 values with int32 sums
 
 Weights and activations are symmetric int8, and each stage is scaled back to int8. S stays int32
@@ -42,6 +57,19 @@ instructions: requantize first, then softmax.
 
 **Cost:** instructions run strictly one at a time. This keeps the control simple, since a load can
 never overwrite a tile in use, but the units also never overlap.
+
+## Programs that fetch themselves
+
+The instruction buffer holds only 16 instructions, but a program can be any length. The driver
+splits it into blocks and ends each full block with a `FETCH`, which holds the address and length
+of the next one. The accelerator loads that block over the current one and continues from its first
+instruction.
+
+**Why:** the processor starts a program once and is not needed again until it is done. The Q program,
+for example, is 57 instructions in 4 blocks and still takes a single start.
+
+**Cost:** one slot in each full block goes to the `FETCH`, and the accelerator does no other work
+while the next block loads.
 
 ## Softmax in hardware
 

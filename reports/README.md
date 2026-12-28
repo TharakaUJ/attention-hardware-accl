@@ -1,5 +1,8 @@
 # Attention accelerator: reports
 
+Measured results. For how the design works, see the [architecture](../docs/architecture.md) and
+the [design decisions](../docs/design-decisions.md).
+
 Generated with `make -C hardware/soc reports` (needs a compiled FPGA image and the DE2-115 on
 the USB-Blaster). Snapshot of 2026-12-19, 16 x 16 systolic array.
 
